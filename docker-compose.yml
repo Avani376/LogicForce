@@ -1,9 +1,10 @@
+# Single-origin stack: one container serves the built UI and the API on :8000.
 services:
-  api:
+  logicforge:
     restart: unless-stopped
     build:
       context: .
-      dockerfile: Dockerfile.api
+      dockerfile: Dockerfile.full
     ports:
       - "8000:8000"
     healthcheck:
@@ -11,14 +12,3 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-
-  web:
-    restart: unless-stopped
-    build:
-      context: .
-      dockerfile: Dockerfile.web
-    ports:
-      - "80:80"
-    depends_on:
-      api:
-        condition: service_healthy

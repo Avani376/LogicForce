@@ -45,22 +45,25 @@ list of what the platform cannot do today.
   instruction index, and the declared subset (MOV, add/sub group, logic group,
   stack, jumps, CALL/RET, LOOP, INT n/IRET/STI/CLI, NOP/HLT) covers a fraction of
   real 8086 behavior. Interrupts are educational (software INT + deterministically
-  scheduled NMI/INTR at instruction boundaries — no async edge timing, no 8259 PIC
-  model, no interrupt priorities). Co-simulation is Phase 8. Not an 8086
-  compatibility claim.
-- **Explanation engine (Phase 9) is rule-based, not an LLM**: it generates
+  scheduled NMI/INTR at instruction boundaries — no async edge timing). The 8259 PIC
+  engine models ICW/OCW programming, priority rotation, and the EOI family, but is
+  likewise an educational model, not a compatibility claim.
+- **Explanation engine's grounded layer is rule-based, not an LLM**: it generates
   structured, evidence-cited explanations from real engine output. It does not
-  answer free-form questions, speculate beyond the provided evidence, or replace
-  the deterministic engines. No AI provider key or LLM integration is used.
-- **No persistence, users, auth, or multi-tenancy** (D5): the API is a stateless compute
-  service. Anyone with network access to the dev server can submit circuits.
-- **Docker deployment is local-build only**: Dockerfiles + docker-compose.yml exist
-  and are functional, but no images are published to a registry. No Kubernetes,
-  no TLS, no CDN. Users deploy via `docker compose up --build`.
-- **Workspace**: sequential circuits are simulable in the UI (example loader + waveform
-  viewer) but sequential components cannot yet be placed from the palette, and FSM
-  state-transition visualization is not rendered as a graph yet (transition data is
-  available via the API).
+  speculate beyond the provided evidence or replace the deterministic engines.
+  An optional BYOK generative layer exists for free-form chat; it is always
+  labeled, never grounds engine answers, and requires no platform-side key.
+- **Single-node persistence, not multi-tenancy** (D5 scope decision): SQLite
+  (stdlib, WAL mode) stores projects/versions/runs; writes are gated by an
+  optional bearer token. There is no multi-user auth, no multi-tenancy, and no
+  replication — serverless deploys are ephemeral across cold starts.
+- **Container deployment is local-build only**: `Dockerfile.full` + compose are
+  functional but no images are published to a registry. No Kubernetes, no CDN.
+  Public deployments run via Vercel (serverless) or the Render Blueprint —
+  both with platform-managed TLS.
+- **Workspace**: sequential circuits are simulable in the UI (example loader +
+  waveform viewer, FSM state graph with reachability) but sequential components
+  cannot yet be placed from the editor palette.
 - **Single-machine testing**: validated on Windows (Python 3.13, Node 24) and CI targets
   Ubuntu (Python 3.12, Node 20); no claim about other environments.
 

@@ -119,13 +119,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build API image
-        run: docker build -f Dockerfile.api -t logicforge-api .
-      - name: Build full single-origin image
+      - name: Build single-origin image
         run: docker build -f Dockerfile.full -t logicforge-full .
-      - name: Build web image
-        run: docker build -f Dockerfile.web -t logicforge-web .
-      - name: Smoke test full image
+      - name: Smoke test image
         run: |
           docker run -d --name logicforge-smoke -p 8090:8000 logicforge-full
           ok=0

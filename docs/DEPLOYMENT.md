@@ -1,7 +1,8 @@
 # Deployment — LogicForge
 
-Status: local development is fully supported (Phase 1). Containerized deployment is
-Phase 10 — this file describes only what is actually runnable today.
+Status: local development, Docker, and two public deployment paths are all supported.
+The live serverless deployment is Vercel; `render.yaml` provides a one-click Render
+Blueprint; `Dockerfile.full` covers any container host.
 
 ## Prerequisites
 
@@ -20,7 +21,8 @@ uvicorn logicforge_api.main:app --reload --port 8000
 
 Health check: `GET http://127.0.0.1:8000/api/health`
 
-The API is stateless (D5): no database, no migrations, no secrets required in Phase 1.
+Persistence is a local SQLite file (`logicforge.db`, created on first write;
+WAL mode, stdlib-only).
 
 ## Frontend (web workspace)
 
@@ -34,22 +36,35 @@ npm run build      # production build (tsc + vite) — output apps/web/dist
 ## CI (GitHub Actions)
 
 `.github/workflows/ci.yml` runs on push/PR:
-1. Python job: install → `ruff check .` → `mypy --strict` (engines + api) →
-   `pytest --cov --cov-fail-under=90`.
-2. Web job (added with Phase 1c): `npm ci` → `npm run build`.
+1. Python job: install → `ruff check .` → `mypy --strict` (12 engines + api) →
+   `pytest --cov --cov-fail-under=90` → engine boundary validation → live API probe.
+2. Web job: `npm ci` → `npm run build`.
+3. Security job: `pip-audit` (Python deps) + `npm audit --omit=dev`.
+4. E2E job: single-origin stack on :8000 → Playwright chromium suite.
+5. Docker job: build `Dockerfile.full` → smoke test (health + UI over HTTP).
 
-## Docker (implemented, Phase 10)
+## Docker (single origin)
 
 ```bash
 docker compose up --build
-# API: http://localhost:8000/api/health
-# Web: http://localhost:80 (nginx proxies /api to the api service)
+# → http://localhost:8000 serves both the UI and the API
 ```
 
-- `Dockerfile.api`: Python 3.12 slim, uvicorn, health check
-- `Dockerfile.web`: Node 20 build stage (npm ci + tsc + vite) + nginx
-- `nginx.conf`: static frontend + /api reverse proxy to the api service
-- `docker-compose.yml`: api + web with health-check dependency
+- `Dockerfile.full`: Node stage builds the frontend (`npm ci + tsc + vite`), then a
+  Python 3.12 slim stage runs uvicorn serving `apps/web/dist` and the API together.
+- `docker-compose.yml`: one service, health check on `/api/health`.
+
+## Vercel (serverless, live)
+
+`api/index.py` + `vercel.json` deploy the FastAPI app as a single serverless function
+that also serves the built UI (`SERVE_WEB_DIST` env, `includeFiles` bundles the
+engines, API, and dist). Note: serverless instances have no persistent disk —
+SQLite writes are ephemeral across cold starts.
+
+## Render (Blueprint)
+
+`render.yaml` defines one web service from `Dockerfile.full` with a
+`/api/health` check. In Render: New → Blueprint → pick the repo → Deploy.
 
 ## Production readiness checklist (added Phase 6)
 
@@ -59,19 +74,18 @@ remaining steps between this repo and a shared deployment:
 1. **Process model** — run `uvicorn logicforge_api.main:app --workers N` (N = 2×vCPU
    is a sane start). The app is stateless, so workers scale linearly; the only
    shared resource is the CPU.
-2. **TLS** — terminate HTTPS at your reverse proxy (nginx/Caddy/cloud LB). The
-   included nginx config in `Dockerfile.web` proxies `/api` same-origin; add
-   `ssl_certificate` directives there or front it with a cloud LB.
+2. **TLS** — terminate HTTPS at your reverse proxy (Caddy/nginx/cloud LB), or use
+   the platform's built-in TLS (Vercel and Render both provide it automatically).
 3. **Monitoring** — every response now carries `X-Process-Time-Ms` and
    `X-API-Version`; scrape them (or add Prometheus middleware) and alert on the
    `/api/health` endpoint. Uvicorn logs to stdout in Docker — ship to your log sink.
-4. **Resource limits** — set CPU/memory caps per service in `docker-compose.yml`
-   (`deploy.resources` or `mem_limit`), sized for your worker count.
-5. **Restart policy** — both services use `restart: unless-stopped`.
-6. **Auth + persistence (D5, the real blockers)** — the API has no authentication
-   and no database. Before exposing beyond a trusted network, add an auth layer
-   (token/session at the proxy is acceptable for prototypes) and decide the
-   project-persistence design (see `docs/ENGINEERING_DECISIONS.md` D5).
+4. **Resource limits** — set CPU/memory caps for the container in your runtime
+   (compose `mem_limit` / Render plan), sized for your worker count.
+5. **Restart policy** — the compose service uses `restart: unless-stopped`.
+6. **Auth** — reads are open; writes are gated by an optional bearer token
+   (`LOGICFORGE_AUTH_TOKEN`). Set it before exposing writes beyond a trusted
+   network. Multi-user auth/multi-tenancy remains out of scope (see
+   `docs/ENGINEERING_DECISIONS.md` D5).
 7. **AI keys** — `LOGICFORGE_AI_API_KEY` may be set as a server-side default for
    the chat layer; per-user browser keys still take precedence. Never commit keys.
 

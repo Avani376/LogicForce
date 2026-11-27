@@ -213,18 +213,16 @@ The API serves interactive docs at `http://localhost:8000/docs` (OpenAPI/Swagger
 
 ```bash
 docker compose up --build
-# API on http://localhost:8000 · UI on http://localhost:80
+# → http://localhost:8000 serves both the UI and the API
 ```
 
-Two images are built: `Dockerfile.api` (FastAPI only, non-root user, health check) and
-`Dockerfile.web` (nginx serving the built frontend, proxying `/api` to the API service).
-
-For a **single-container deployment** (UI + API in one process, one origin):
+One image, one origin: `Dockerfile.full` builds the frontend, then runs a single
+uvicorn process that serves the UI and the API together — no reverse proxy, no
+CORS configuration, no port juggling. Prefer a bare container instead of compose?
 
 ```bash
 docker build -f Dockerfile.full -t logicforge .
 docker run -p 8000:8000 logicforge
-# → http://localhost:8000 serves both the UI and the API
 ```
 
 ### Public deployment (Render)
@@ -335,12 +333,10 @@ CI runs all of the above on every push, plus:
 ├── docs/
 │   ├── semantics/            18 normative contracts (written before code)
 │   ├── assets/               Animated SVGs + screenshots
-│   └── *.md                  Architecture, API, testing, deployment, roadmap…
+│   └── *.md                  Architecture, API, testing, deployment, audits…
 ├── scripts/                  Live API probe, engine validation, fixture generators
-├── Dockerfile.api            FastAPI-only image (non-root, health check)
 ├── Dockerfile.full           Single-origin image (UI + API in one process)
-├── Dockerfile.web            nginx serving the built frontend
-├── docker-compose.yml        api + web with restart policies
+├── docker-compose.yml        One service, health-checked, port 8000
 └── render.yaml               Render Blueprint for one-click public deployment
 ```
 
@@ -361,6 +357,10 @@ CI runs all of the above on every push, plus:
 | [`docs/VERIFICATION_MODEL.md`](docs/VERIFICATION_MODEL.md) | Scope labels, verdict rules |
 | [`docs/COURSE_REPORT.md`](docs/COURSE_REPORT.md) | Course deliverable |
 | [`docs/syllabus-map.md`](docs/syllabus-map.md) | Per-item syllabus traceability |
+| [`docs/syllabus-notes.md`](docs/syllabus-notes.md) | Syllabus deviations & clarifications |
+| [`docs/ENGINEERING_AUDIT.md`](docs/ENGINEERING_AUDIT.md) | Prioritized audit findings with evidence |
+| [`docs/SIMULATION_SEMANTICS.md`](docs/SIMULATION_SEMANTICS.md) | Top-level semantics summary & contract index |
+| [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) | Release gate: every item evidence-linked |
 
 ## Current status
 

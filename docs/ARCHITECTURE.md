@@ -79,10 +79,10 @@ Normative contracts live in `docs/semantics/`:
 
 | Layer | Choice | Status |
 |---|---|---|
-| Engines | Python ≥3.12, pure modules | **implemented (logic)** |
-| API | FastAPI + pydantic v2 | **implemented (Phase 1 subset)** |
-| Web | React + TypeScript + Vite, custom SVG canvas | Phase 1c |
-| Database | PostgreSQL | deferred (D5) — API is stateless compute in v1 |
-| Realtime | SSE/WebSockets | deferred — sim latency budget makes sync viable for Phase 1 |
-| Deployment | Docker | deferred to Phase 10 (D6) |
-| CI | GitHub Actions: ruff + mypy --strict + pytest + coverage gate | **implemented** |
+| Engines | Python ≥3.12, pure modules | **implemented (12 packages)** |
+| API | FastAPI + pydantic v2 | **implemented (30 endpoints)** |
+| Web | React + TypeScript + Vite, custom SVG canvas | **implemented (7-tab workspace)** |
+| Database | SQLite (stdlib, WAL) | **implemented (projects/versions/runs)** |
+| Realtime | SSE/WebSockets | deferred — sim latency budget makes sync viable |
+| Deployment | Docker single-origin · Vercel serverless · Render Blueprint | **implemented** |
+| CI | GitHub Actions: ruff + mypy --strict + pytest + coverage + audits + E2E + Docker smoke | **implemented** |

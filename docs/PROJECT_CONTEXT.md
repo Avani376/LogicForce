@@ -1,6 +1,6 @@
 # Project Context — read this before your first PR
 
-Last updated: 2026-11-13. If something here contradicts the code, trust the
+Last updated: 2026-11-27. If something here contradicts the code, trust the
 code and fix this file in your PR.
 
 ## What this project is
@@ -19,7 +19,9 @@ this — it's the platform's main differentiator.
 
 ## Current state (honest)
 
-- 12 engine packages, 22 API endpoints, ~900 tests, coverage ~92% (gate: 90%).
+- 12 engine packages, 30 API endpoints, 984 tests, coverage 92% (gate: 90%).
+- SQLite persistence (projects/versions/runs, WAL mode, stdlib-only) behind the
+  `/api/projects*` endpoints; writes gated by an optional bearer token.
 - 8086 covers the declared educational subset end to end: ALU, MUL/IMUL/DIV/IDIV,
   shifts/rotates, string ops with REP and the DF flag, CALL/RET, interrupts,
   published timing, addressing modes.
@@ -87,7 +89,8 @@ before the code, and tests check code against contract.
    state graph, simulates sequences and dims unreachable states.
 2. Cascade (multi-PIC) support behind a contract amendment.
 3. Per-iteration timing for REP string ops in `engines/cpu8086/cpu8086/timing.py`.
-4. Persistence (project/version storage) — needs a design decision on D5 first.
+4. ~~Persistence (project/version storage)~~ Done (Phase 7): SQLite + optional
+   bearer-token write auth + online backup endpoint.
 5. More golden circuits and curriculum exercises — always welcome, low risk.
 
 ## Non-goals

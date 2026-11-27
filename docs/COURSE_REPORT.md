@@ -15,7 +15,7 @@ repair → optimize** — with deterministic engines as the single source of tru
 
 ## 2. Architecture
 
-8 pure, deterministic engines behind a FastAPI service, with a React+TypeScript
+12 pure, deterministic engines behind a FastAPI service, with a React+TypeScript
 workspace. Every result carries a scope label (`EXHAUSTIVE(k)` / `BOUNDED(k)` /
 `INCOMPLETE`). Same inputs + same engine version = byte-identical output (enforced
 by 100× replay tests).
@@ -28,8 +28,12 @@ by 100× replay tests).
 | `fault_engine` | Seeded faults (stuck-at, gate swap, transition edits) |
 | `repair_engine` | Delta-guided repair candidates, each re-verified against the suite |
 | `optimize_engine` | Behavior-preserving rewrites with per-step equivalence evidence |
-| `cpu8086` | 8086 educational core: assembler, executor, flags, interrupts |
+| `cpu8086` | 8086 educational core: assembler, executor, flags, interrupts, string ops |
 | `cosim_engine` | Shared event scheduler: circuit ↔ CPU via I/O ports |
+| `numsys` | Number systems: bases, complements, BCD/Excess-3/Gray with step traces |
+| `boolean_engine` | Boolean algebra: SOP/POS, theorems, NAND/NOR transforms |
+| `pic8259` | 8259 PIC: ICW/OCW state machine, priority rotation, EOI family |
+| `curriculum_engine` | Engine-graded exercises with evidence, never string-matching |
 
 ## 3. Key Design Decisions
 
@@ -48,24 +52,28 @@ by 100× replay tests).
 
 ## 4. Implementation
 
-- 8 engines (Python, typed, mypy strict)
-- FastAPI service (21 endpoints)
-- React + TypeScript workspace (SVG circuit editor, waveform viewer, 8086 panel)
-- 659 tests (unit, golden, property-based, integration, signature acceptance)
-- 91% coverage (CI gate ≥90%)
-- Docker deployment (API + web with nginx reverse proxy)
-- GitHub Actions CI (ruff, mypy strict, pytest+cov, web build)
+- 12 engines (Python, typed, mypy strict)
+- FastAPI service (30 endpoints) + SQLite persistence (projects, versions, runs)
+- React + TypeScript workspace (7 tabs: circuit editor, 8086 debugger, verify, FSM lab,
+  fault lab, explanations, session dashboard) with the Sparky mascot
+- 984 tests (unit, golden, property-based, integration, security hardening, E2E)
+- 92% coverage (CI gate ≥90%)
+- Deployments: Vercel (serverless, live), Docker (`Dockerfile.full`, single origin),
+  Render Blueprint (`render.yaml`)
+- 10 Playwright E2E tests driving the real UI end to end
+- GitHub Actions CI (ruff, mypy strict, pytest+cov, web build, pip-audit, Docker smoke)
 
 ## 5. Testing
 
 | Level | Count | What it proves |
 |---|---|---|
-| Unit | 350+ | Gate tables, flag vectors, assembler diagnostics, validation codes |
-| Golden | 30+ | 8 reference circuits/programs reproduce committed expectations |
-| Property | 40+ | hypothesis: engines match independent naive evaluators |
-| Integration | 40+ | HTTP endpoints with typed error mapping |
-| Signature | 8 | One per major capability (verify, fault, optimize, explain, interrupts) |
-| Determinism | 500+ | 100× byte-identical replay per fixture |
+| Unit | 223 | Gate tables, flag vectors, assembler diagnostics, validation codes |
+| Golden | 26 | 8+ reference circuits/programs reproduce committed expectations |
+| Property | 27 | hypothesis: engines match independent reference models |
+| Integration | 94 | HTTP endpoints with typed error mapping + persistence |
+| Assistant/security | 53 | Grounded Q&A routing, BYOK provider hardening, rate limits |
+| Per-engine suites | 561 | Curriculum, PIC, CPU, FSM, faults, verify, co-sim behaviors |
+| E2E (Playwright) | 10 | Real-user workflows across all 7 workspace tabs |
 
 ## 6. Results
 
@@ -82,9 +90,11 @@ by 100× replay tests).
 
 ## 7. Limitations
 
-No persistence/auth (stateless API), no native machine-code encoding (IR-based),
-no timing model (cycle-accurate abstraction only), explanation engine is rule-based
-(not an LLM), combinational optimization only. See `docs/LIMITATIONS.md`.
+No multi-user auth (a single optional bearer token gates writes), persistence is
+single-node SQLite (ephemeral under serverless cold starts), no native machine-code
+encoding (IR-based), no timing model (cycle-accurate abstraction only), the grounded
+explanation layer is rule-based (generative AI is BYOK and always labeled),
+combinational optimization only. See `docs/LIMITATIONS.md`.
 
 ## 8. Conclusion
 

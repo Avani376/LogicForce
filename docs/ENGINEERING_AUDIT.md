@@ -1,4 +1,4 @@
-# Engineering Audit — full-platform review (refresh of docs/PHASE1_AUDIT.md)
+# Engineering Audit — full-platform review
 
 Date: 2026-11-18 · Auditor: principal-engineer review session · Branch: `main` @ `9c8876b`
 
@@ -19,7 +19,7 @@ consistency check. Code changes were made only after this report.
 | N2 | **Coverage hotspots — error classes untested**: `cpu8086/errors.py` 77%, `pic8259/errors.py` 83%, `curriculum/errors.py` 83%, `cosim.py` 87%. The uncovered lines are the category-validation guards of the typed-error classes — a wrong category would raise a raw `ValueError` instead of the intended error. | coverage report | P3 | Direct unit tests for the category guards |
 | N3 | **Duplication (accepted, documented)**: `evaluate_expression` exists in both `verify_engine/expressions.py` and `boolean_engine/boolean.py`; `truth_table` in both `logic_engine` and `boolean_engine`. Different semantics per domain — consolidation would couple engines. | grep | P3 | Keep; documented here so it is a decision, not an accident |
 
-### P3 — accepted scope limits (from PHASE1_AUDIT, unchanged)
+### P3 — accepted scope limits (unchanged)
 
 - A1 persistence/auth (D5) — the only production blocker.
 - B1 PIC cascade · B2 REP per-iteration timing · B4 Docker live-run (daemon offline).

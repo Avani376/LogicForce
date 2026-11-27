@@ -26,7 +26,7 @@ tooling: any screen recorder at 1920×1080, 30 fps, with the API
 3. "Verification failures come with replayable counterexamples; repairs are only accepted after re-verification."
 4. "The 8086 core runs the full educational instruction set, interrupts included — vector delivery from the 8259 PIC is exact."
 5. "Sparky, the mascot, guides you — and its answers are grounded: engine output or the lesson catalog, never invented."
-6. "Everything you just saw is open source, tested by 897 tests, and runs in Docker."
+6. "Everything you just saw is open source, tested by 984 tests, and runs in Docker."
 
 ## Honest notes
 
