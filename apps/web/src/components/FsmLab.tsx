@@ -24,6 +24,17 @@ interface FsmCycle {
   transition_index: number | null
 }
 
+export interface FsmVerificationResult extends Record<string, unknown> {
+  verdict: string
+  scope: string
+  explored_cases: number
+  counterexample: Record<string, unknown> | null
+}
+
+interface FsmLabProps {
+  onVerification: (result: FsmVerificationResult) => void
+}
+
 const EXAMPLE_FSM: FsmDoc = {
   fsm_schema_version: 1,
   inputs: ['x'],
@@ -93,7 +104,7 @@ function parseFsmDocument(text: string): { fsm: FsmDoc | null; problem: string |
   }
 }
 
-export function FsmLab(): JSX.Element {
+export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
   const [fsmText, setFsmText] = useState(JSON.stringify(EXAMPLE_FSM, null, 2))
   const [sequenceText, setSequenceText] = useState(JSON.stringify(EXAMPLE_SEQUENCE))
   const [cycles, setCycles] = useState<FsmCycle[] | null>(null)
@@ -101,7 +112,7 @@ export function FsmLab(): JSX.Element {
   const [simTransitionIndexes, setSimTransitionIndexes] = useState<Set<number> | null>(null)
   const [reachable, setReachable] = useState<string[] | null>(null)
   const [invariantText, setInvariantText] = useState('z')
-  const [verifyResult, setVerifyResult] = useState<{ verdict: string; scope: string; explored_cases: number; counterexample: Record<string, unknown> | null } | null>(null)
+  const [verifyResult, setVerifyResult] = useState<FsmVerificationResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const parsed = useMemo(() => parseFsmDocument(fsmText), [fsmText])
@@ -206,11 +217,13 @@ export function FsmLab(): JSX.Element {
         setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
         return
       }
-      setVerifyResult(body as { verdict: string; scope: string; explored_cases: number; counterexample: Record<string, unknown> | null })
+      const nextResult = body as FsmVerificationResult
+      setVerifyResult(nextResult)
+      onVerification(nextResult)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [parsed.fsm, invariantText])
+  }, [parsed.fsm, invariantText, onVerification])
 
   const graph = useMemo(() => {
     if (parsed.fsm === null) return null

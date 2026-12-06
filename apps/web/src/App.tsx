@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   HealthStatus,
+  ExplanationEvidence,
   PinRefDoc,
   SequentialResult,
   SimulationResult,
@@ -75,6 +76,7 @@ export function App(): JSX.Element {
   const [tt, setTt] = useState<TruthTableResult | null>(null)
   const [ttError, setTtError] = useState<string | null>(null)
   const [showTt, setShowTt] = useState(false)
+  const [explainEvidence, setExplainEvidence] = useState<ExplanationEvidence | null>(null)
 
   const handleExportReport = useCallback((): void => {
     const lines = [
@@ -149,7 +151,18 @@ export function App(): JSX.Element {
     } else {
       setSeqResult(null)
       apiSimulate(doc, inputs)
-        .then((result) => { if (!cancelled) { setSim(result); setValidation(null); setConnError(null) } })
+        .then((result) => {
+          if (!cancelled) {
+            setSim(result)
+            setExplainEvidence({
+              kind: 'circuit_simulation',
+              evidence: { ...result },
+              label: `circuit simulation ${result.input_hash.slice(0, 12)}…`,
+            })
+            setValidation(null)
+            setConnError(null)
+          }
+        })
         .catch((cause: unknown) => { if (cancelled) return; setSim(null); reportFailure(cause) })
     }
     return () => { cancelled = true }
@@ -299,13 +312,28 @@ export function App(): JSX.Element {
   const handleTruthTable = useCallback((): void => {
     setShowTt(true); setTtError(null); setTt(null)
     apiTruthTable(JSON.parse(docJson) as Parameters<typeof apiTruthTable>[0])
-      .then((result) => setTt(result))
+      .then((result) => {
+        setTt(result)
+        setExplainEvidence({
+          kind: 'circuit_truth_table',
+          evidence: { ...result },
+          label: `truth table ${result.input_hash.slice(0, 12)}…`,
+        })
+      })
       .catch((cause: unknown) => {
         setTtError(cause instanceof ApiHttpError
           ? `${cause.detail.code}${cause.detail.message ? `: ${cause.detail.message}` : ''}`
           : cause instanceof Error ? cause.message : String(cause))
       })
   }, [docJson])
+
+  const recordVerificationEvidence = useCallback((result: Record<string, unknown>): void => {
+    setExplainEvidence({ kind: 'verification', evidence: { ...result }, label: 'latest verification result' })
+  }, [])
+
+  const recordFaultEvidence = useCallback((result: Record<string, unknown>): void => {
+    setExplainEvidence({ kind: 'fault_experiment', evidence: { ...result }, label: 'latest fault experiment' })
+  }, [])
 
   const handleClear = useCallback((): void => {
     commit({ name: 'untitled', components: [], nets: [], inputValues: {}, nextAutoId: 1 })
@@ -461,14 +489,15 @@ export function App(): JSX.Element {
       {tab === 'verify' && (
         <VerifyPanel circuitDoc={docJson}
           outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')}
-          inputSignals={present.components.filter(c => c.type === 'INPUT').map(c => c.ioName ?? '')} />
+          inputSignals={present.components.filter(c => c.type === 'INPUT').map(c => c.ioName ?? '')}
+          onVerification={recordVerificationEvidence} />
       )}
       {tab === 'explain' && (
-        <ExplainPanel autoEvidence={null} />
+        <ExplainPanel autoEvidence={explainEvidence} />
       )}
 
-      {tab === 'fsm' && <FsmLab />}
-      {tab === 'faults' && <FaultLab circuitDoc={docJson} outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')} />}
+      {tab === 'fsm' && <FsmLab onVerification={recordVerificationEvidence} />}
+      {tab === 'faults' && <FaultLab circuitDoc={docJson} outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')} onExperiment={recordFaultEvidence} />}
       {tab === 'visuals' && <Visualizer sim={sim} seqResult={seqResult} tt={tt} health={health} />}
 
       <SparkyMascot currentTab={tab as WorkspaceTabName} onNavigate={(t) => setTab(t as WorkspaceTab)} />

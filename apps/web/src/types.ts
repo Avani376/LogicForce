@@ -110,6 +110,20 @@ export interface TruthTableResult {
   rows: TruthTableRow[]
 }
 
+export type ExplanationKind =
+  | 'cpu_trace'
+  | 'verification'
+  | 'fault_experiment'
+  | 'cosim'
+  | 'circuit_simulation'
+  | 'circuit_truth_table'
+
+export interface ExplanationEvidence {
+  kind: ExplanationKind
+  evidence: Record<string, unknown>
+  label: string
+}
+
 export interface HealthStatus {
   status: string
   api_version: string

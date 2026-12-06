@@ -15,7 +15,7 @@ interface ExperimentCheck {
   detected: boolean
 }
 
-interface ExperimentResult {
+export interface ExperimentResult extends Record<string, unknown> {
   detected: boolean
   status: ExperimentStatus
   checks: ExperimentCheck[]
@@ -54,6 +54,7 @@ interface RepairResult {
 interface FaultLabProps {
   circuitDoc: string
   outputSignals: string[]
+  onExperiment: (result: ExperimentResult) => void
 }
 
 const EXAMPLE_COMB_FAULT = {
@@ -88,7 +89,7 @@ const EXAMPLE_FSM_FAULT = {
 
 const EXAMPLE_FSM_INVARIANT = '!(a1 & a2)'
 
-export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Element {
+export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabProps): JSX.Element {
   const [modelKind, setModelKind] = useState<'combinational' | 'fsm'>('combinational')
   const computeCircuitFault = useCallback((): string => {
     let doc: { components?: { id: string; type: string }[] } = {}
@@ -176,13 +177,15 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
         setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
         return
       }
-      setExperiment(body as ExperimentResult)
+      const nextExperiment = body as ExperimentResult
+      setExperiment(nextExperiment)
+      onExperiment(nextExperiment)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
-  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties])
+  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties, onExperiment])
 
   const runBatch = useCallback(async (): Promise<void> => {
     setBatchError(null)

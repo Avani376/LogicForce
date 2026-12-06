@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-interface VerifyResult {
+export interface VerifyResult extends Record<string, unknown> {
   verdict: string
   scope: string
   explored_cases: number
@@ -15,6 +15,7 @@ interface VerifyPanelProps {
   circuitDoc: string
   outputSignals: string[]
   inputSignals: string[]
+  onVerification: (result: VerifyResult) => void
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -40,7 +41,7 @@ function formatVerifyError(body: unknown, status: number): string {
   return `HTTP ${status}`
 }
 
-export function VerifyPanel({ circuitDoc, outputSignals, inputSignals }: VerifyPanelProps): JSX.Element {
+export function VerifyPanel({ circuitDoc, outputSignals, inputSignals, onVerification }: VerifyPanelProps): JSX.Element {
   const [expression, setExpression] = useState('')
   const [result, setResult] = useState<VerifyResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -68,13 +69,15 @@ export function VerifyPanel({ circuitDoc, outputSignals, inputSignals }: VerifyP
       })
       const body = await response.json() as unknown
       if (!response.ok) { setError(formatVerifyError(body, response.status)); return }
-      setResult(body as VerifyResult)
+      const nextResult = body as VerifyResult
+      setResult(nextResult)
+      onVerification(nextResult)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
-  }, [circuitDoc, expression])
+  }, [circuitDoc, expression, onVerification])
 
   return (
     <div className="verify-panel">
