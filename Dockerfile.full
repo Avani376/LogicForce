@@ -11,10 +11,10 @@ WORKDIR /app
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
     PYTHONDONTWRITEBYTECODE=1
-COPY requirements.txt pyproject.toml README.md ./
+COPY pyproject.toml README.md ./
 COPY engines/ engines/
 COPY apps/api/ apps/api/
-RUN pip install -r requirements.txt && pip install -e . \
+RUN pip install . \
     && adduser --disabled-password --gecos "" appuser
 COPY --from=build /app/dist /app/web-dist
 USER appuser
