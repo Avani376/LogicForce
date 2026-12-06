@@ -283,7 +283,7 @@ CI runs all of the above on every push, plus:
   inputs (divide-by-zero, malformed PIC words, unparseable submissions)
 - **Browser E2E** — Playwright tests across all 7 workspace tabs (real user workflows)
 - **Security scan** — `pip-audit` + `npm audit`
-- **Docker build + smoke test** — all three images built and health-checked
+- **Docker build + smoke test** — the single-origin image is built and health-checked
 
 ## Engineering guarantees
 
