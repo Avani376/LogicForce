@@ -11,7 +11,8 @@ from pathlib import Path
 
 import httpx
 
-BASE = "http://127.0.0.1:8071"  # fixed loopback target; CI boots the API on this port
+_port = int(sys.argv[1]) if len(sys.argv) > 1 else 8071
+BASE = f"http://127.0.0.1:{_port}"
 _client = httpx.Client(base_url=BASE, timeout=20)
 results: list[tuple[str, str, str]] = []
 
@@ -160,7 +161,11 @@ ctx = {
     "stop_reason": "hlt",
 }
 st, b = call("POST", "/api/assistant/ask", {"question": "why did it stop?", "context": ctx})
-check("assistant explain grounded", st == 200 and b["grounding"] == "engine_output", str(b.get("grounding")))
+check(
+    "assistant explain marks submitted context as user-supplied",
+    st == 200 and b["grounding"] == "user_supplied_evidence",
+    str(b.get("grounding")),
+)
 st, b = call("POST", "/api/assistant/ask", {"question": "why did it fail?"})
 check("assistant no-context refuses", st == 200 and b["grounding"] == "guidance", str(b.get("grounding")))
 st, b = call("POST", "/api/assistant/ask", {"question": "tell me about the PIC"})

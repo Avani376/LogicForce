@@ -1,6 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "buildCommand": "npm --prefix apps/web ci && npm --prefix apps/web run build",
+  "outputDirectory": "apps/web/dist",
   "functions": {
     "api/index.py": {
       "maxDuration": 30,
@@ -18,6 +20,7 @@
     }
   ],
   "env": {
-    "SERVE_WEB_DIST": "/var/task/apps/web/dist"
+    "SERVE_WEB_DIST": "/var/task/apps/web/dist",
+    "LOGICFORGE_DB": "/tmp/logicforce.db"
   }
 }

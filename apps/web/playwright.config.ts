@@ -16,6 +16,8 @@ export default defineConfig({
     viewport: { width: 1280, height: 860 },
   },
   expect: { timeout: 10_000 },
-  workers: 1, // one deterministic session: tests share engine state via the API
+  // Tests use isolated Playwright page/context fixtures. Keep the local stack
+  // single-worker by default so resource use stays predictable for contributors.
+  workers: 1,
   reporter: [['list']],
 })

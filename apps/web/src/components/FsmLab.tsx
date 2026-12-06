@@ -17,8 +17,22 @@ interface FsmDoc {
 
 interface FsmCycle {
   cycle: number
+  inputs: Record<string, string>
   state: string
   outputs: Record<string, string>
+  matched: boolean
+  transition_index: number | null
+}
+
+export interface FsmVerificationResult extends Record<string, unknown> {
+  verdict: string
+  scope: string
+  explored_cases: number
+  counterexample: Record<string, unknown> | null
+}
+
+interface FsmLabProps {
+  onVerification: (result: FsmVerificationResult) => void
 }
 
 const EXAMPLE_FSM: FsmDoc = {
@@ -47,31 +61,92 @@ function outputsLabel(outputs: Record<string, string>): string {
   return Object.entries(outputs).map(([k, v]) => `${k}=${v}`).join(' ')
 }
 
-export function FsmLab(): JSX.Element {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string' && item.length > 0)
+}
+
+function parseFsmDocument(text: string): { fsm: FsmDoc | null; problem: string | null } {
+  try {
+    const raw = JSON.parse(text) as unknown
+    if (!isRecord(raw)) return { fsm: null, problem: 'FSM document must be a JSON object' }
+    if (raw.fsm_schema_version !== 1) return { fsm: null, problem: 'FSM needs fsm_schema_version: 1' }
+    if (!isStringArray(raw.inputs)) return { fsm: null, problem: 'FSM needs an "inputs" array of non-empty strings' }
+    if (!isStringArray(raw.outputs)) return { fsm: null, problem: 'FSM needs an "outputs" array of non-empty strings' }
+    if (!isStringArray(raw.states) || raw.states.length === 0) {
+      return { fsm: null, problem: 'FSM needs a non-empty "states" array of non-empty strings' }
+    }
+    if (new Set(raw.states).size !== raw.states.length) return { fsm: null, problem: 'FSM state names must be unique' }
+    if (typeof raw.initial !== 'string' || !raw.states.includes(raw.initial)) {
+      return { fsm: null, problem: 'FSM "initial" must name a declared state' }
+    }
+    if (!Array.isArray(raw.transitions) || raw.transitions.length === 0) {
+      return { fsm: null, problem: 'FSM needs a non-empty "transitions" array' }
+    }
+    for (const [index, transition] of raw.transitions.entries()) {
+      if (!isRecord(transition)) return { fsm: null, problem: `Transition ${index} must be an object` }
+      if (typeof transition.from !== 'string' || !raw.states.includes(transition.from)) {
+        return { fsm: null, problem: `Transition ${index} needs a declared "from" state` }
+      }
+      if (typeof transition.to !== 'string' || !raw.states.includes(transition.to)) {
+        return { fsm: null, problem: `Transition ${index} needs a declared "to" state` }
+      }
+      if (!isRecord(transition.when) || !isRecord(transition.outputs)) {
+        return { fsm: null, problem: `Transition ${index} needs object "when" and "outputs" fields` }
+      }
+    }
+    return { fsm: raw as unknown as FsmDoc, problem: null }
+  } catch (cause) {
+    return { fsm: null, problem: cause instanceof Error ? cause.message : String(cause) }
+  }
+}
+
+export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
   const [fsmText, setFsmText] = useState(JSON.stringify(EXAMPLE_FSM, null, 2))
   const [sequenceText, setSequenceText] = useState(JSON.stringify(EXAMPLE_SEQUENCE))
   const [cycles, setCycles] = useState<FsmCycle[] | null>(null)
   const [finalState, setFinalState] = useState<string | null>(null)
-  const [simPath, setSimPath] = useState<[string, string][] | null>(null)
+  const [simTransitionIndexes, setSimTransitionIndexes] = useState<Set<number> | null>(null)
   const [reachable, setReachable] = useState<string[] | null>(null)
   const [invariantText, setInvariantText] = useState('z')
-  const [verifyResult, setVerifyResult] = useState<{ verdict: string; scope: string; explored_cases: number; counterexample: Record<string, unknown> | null } | null>(null)
+  const [verifyResult, setVerifyResult] = useState<FsmVerificationResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const parsed = useMemo((): { fsm: FsmDoc | null; problem: string | null } => {
-    try {
-      const fsm = JSON.parse(fsmText) as FsmDoc
-      if (!Array.isArray(fsm.states) || !Array.isArray(fsm.transitions)) {
-        return { fsm: null, problem: 'FSM needs "states" and "transitions" arrays' }
-      }
-      return { fsm, problem: null }
-    } catch (cause) {
-      return { fsm: null, problem: cause instanceof Error ? cause.message : String(cause) }
-    }
-  }, [fsmText])
+  const parsed = useMemo(() => parseFsmDocument(fsmText), [fsmText])
+
+  const clearSimulation = useCallback((): void => {
+    setCycles(null)
+    setFinalState(null)
+    setSimTransitionIndexes(null)
+  }, [])
+
+  const handleFsmChange = useCallback((text: string): void => {
+    setFsmText(text)
+    clearSimulation()
+    setReachable(null)
+    setVerifyResult(null)
+    setError(null)
+  }, [clearSimulation])
+
+  const handleSequenceChange = useCallback((text: string): void => {
+    setSequenceText(text)
+    clearSimulation()
+    setError(null)
+  }, [clearSimulation])
+
+  const handleInvariantChange = useCallback((text: string): void => {
+    setInvariantText(text)
+    setVerifyResult(null)
+    setError(null)
+  }, [])
 
   const simulate = useCallback(async (sequenceOverride?: Record<string, string>[]): Promise<void> => {
+    if (parsed.fsm === null) return
     setError(null)
+    clearSimulation()
     try {
       const sequence =
         sequenceOverride ?? (JSON.parse(sequenceText) as Record<string, string>[])
@@ -85,24 +160,21 @@ export function FsmLab(): JSX.Element {
         setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
         return
       }
-      setCycles(body.cycles as FsmCycle[])
+      const nextCycles = body.cycles as FsmCycle[]
+      setCycles(nextCycles)
       setFinalState(body.final_state as string)
-      // Track the traversed transitions for graph highlighting.
-      if (parsed.fsm !== null) {
-        const path: [string, string][] = []
-        const sts = (body.cycles as FsmCycle[]).map((c) => c.state)
-        for (let i = 0; i + 1 < sts.length; i++) {
-          path.push([sts[i], sts[i + 1]])
-        }
-        setSimPath(path)
-      }
+      setSimTransitionIndexes(new Set(
+        nextCycles.flatMap((cycle) => cycle.transition_index === null ? [] : [cycle.transition_index]),
+      ))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [parsed.fsm, sequenceText])
+  }, [parsed.fsm, sequenceText, clearSimulation])
 
   const computeReachable = useCallback(async (): Promise<void> => {
+    if (parsed.fsm === null) return
     setError(null)
+    setReachable(null)
     try {
       const response = await fetch('/api/fsm/reachable', {
         method: 'POST',
@@ -121,6 +193,7 @@ export function FsmLab(): JSX.Element {
   }, [parsed.fsm])
 
   const verifyInvariant = useCallback(async (): Promise<void> => {
+    if (parsed.fsm === null) return
     setError(null)
     setVerifyResult(null)
     try {
@@ -144,21 +217,23 @@ export function FsmLab(): JSX.Element {
         setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
         return
       }
-      setVerifyResult(body as { verdict: string; scope: string; explored_cases: number; counterexample: Record<string, unknown> | null })
+      const nextResult = body as FsmVerificationResult
+      setVerifyResult(nextResult)
+      onVerification(nextResult)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [parsed.fsm, invariantText])
+  }, [parsed.fsm, invariantText, onVerification])
 
   const graph = useMemo(() => {
     if (parsed.fsm === null) return null
     const { states, initial, transitions } = parsed.fsm
-    const W = 620
-    const H = 380
+    const nodeR = states.length > 24 ? 20 : 26
+    const R = Math.max(150, states.length * 11)
+    const W = Math.max(620, Math.ceil((R + nodeR + 78) * 2))
+    const H = Math.max(380, Math.ceil((R + nodeR + 78) * 2))
     const cx = W / 2
-    const cy = H / 2 + 6
-    const R = Math.min(150, 60 + states.length * 14)
-    const nodeR = 26
+    const cy = H / 2
     const angleOf = (state: string): number => {
       const idx = Math.max(0, states.indexOf(state))
       return -Math.PI / 2 + (2 * Math.PI * idx) / Math.max(1, states.length)
@@ -167,17 +242,30 @@ export function FsmLab(): JSX.Element {
       const a = angleOf(st)
       return [st, { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) }] as const
     }))
+    const parallelGroups = new Map<string, number[]>()
+    transitions.forEach((transition, index) => {
+      const key = `${transition.from}\u0000${transition.to}`
+      const group = parallelGroups.get(key) ?? []
+      group.push(index)
+      parallelGroups.set(key, group)
+    })
     const edges = transitions.map((t, i) => {
       const from = pos.get(t.from) ?? { x: cx, y: cy }
       const to = pos.get(t.to) ?? { x: cx, y: cy }
-      const traversed = simPath !== null && simPath.some(([f, tt]) => f === t.from && tt === t.to)
+      const group = parallelGroups.get(`${t.from}\u0000${t.to}`) ?? [i]
+      const parallelOffset = group.indexOf(i) - (group.length - 1) / 2
+      const traversed = simTransitionIndexes?.has(i) ?? false
       if (t.from === t.to) {
         const a = angleOf(t.from)
-        const ox = cx + (R + nodeR + 16) * Math.cos(a)
-        const oy = cy + (R + nodeR + 16) * Math.sin(a)
+        const tangentX = -Math.sin(a)
+        const tangentY = Math.cos(a)
+        const distance = R + nodeR + 22 + Math.abs(parallelOffset) * 12
+        const ox = cx + distance * Math.cos(a) + tangentX * parallelOffset * 42
+        const oy = cy + distance * Math.sin(a) + tangentY * parallelOffset * 42
+        const loopRadius = 17 + Math.abs(parallelOffset) * 4
         return {
           key: `loop${i}`,
-          path: `M ${ox - 12} ${oy - 12} A 17 17 0 1 1 ${ox + 12} ${oy - 12}`,
+          path: `M ${ox - 12} ${oy - 12} A ${loopRadius} ${loopRadius} 0 1 1 ${ox + 12} ${oy - 12}`,
           labelX: ox,
           labelY: oy,
           label: whenLabel(t.when),
@@ -195,7 +283,7 @@ export function FsmLab(): JSX.Element {
       const y1 = from.y + uy * nodeR
       const x2 = to.x - ux * nodeR
       const y2 = to.y - uy * nodeR
-      const bend = 34
+      const bend = 34 + parallelOffset * 40
       const cxp = mx - uy * bend
       const cyp = my + ux * bend
       return {
@@ -208,7 +296,7 @@ export function FsmLab(): JSX.Element {
       }
     })
     return { W, H, nodeR, pos, edges, initial, states }
-  }, [parsed.fsm, simPath])
+  }, [parsed.fsm, simTransitionIndexes])
 
   return (
     <div className="workspace" aria-label="FSM lab">
@@ -222,7 +310,7 @@ export function FsmLab(): JSX.Element {
           className="asm-editor"
           rows={12}
           value={fsmText}
-          onChange={(e) => setFsmText(e.target.value)}
+          onChange={(e) => handleFsmChange(e.target.value)}
           spellCheck={false}
           aria-label="FSM JSON"
         />
@@ -230,7 +318,7 @@ export function FsmLab(): JSX.Element {
           <input
             className="verify-input"
             value={sequenceText}
-            onChange={(e) => setSequenceText(e.target.value)}
+            onChange={(e) => handleSequenceChange(e.target.value)}
             aria-label="Input sequence JSON"
             placeholder='input sequence, e.g. [{"x":"1"},{"x":"1"}]'
           />
@@ -243,7 +331,7 @@ export function FsmLab(): JSX.Element {
           <input
             className="verify-input"
             value={invariantText}
-            onChange={(e) => setInvariantText(e.target.value)}
+            onChange={(e) => handleInvariantChange(e.target.value)}
             aria-label="FSM invariant expression over outputs"
             placeholder="invariant over outputs, e.g. z"
           />
@@ -297,7 +385,7 @@ export function FsmLab(): JSX.Element {
                       type="button"
                       className="sparky-cta"
                       onClick={() => {
-                        setSequenceText(JSON.stringify(sequence))
+                        handleSequenceChange(JSON.stringify(sequence))
                         void simulate(sequence as Record<string, string>[])
                       }}
                     >
@@ -328,6 +416,8 @@ export function FsmLab(): JSX.Element {
                   <path
                     d={edge.path}
                     fill="none"
+                    data-transition-index={edge.key.replace(/\D/g, '')}
+                    aria-label={`Transition ${edge.key.replace(/\D/g, '')}: ${edge.label}`}
                     stroke={edge.traversed ? '#34c98e' : '#8a97ff'}
                     strokeWidth={edge.traversed ? 2.8 : 1.8}
                     markerEnd="url(#fsm-arrow)"

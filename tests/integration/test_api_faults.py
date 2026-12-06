@@ -69,8 +69,23 @@ def test_fault_experiment_detects_over_http() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["detected"] is True
+    assert body["status"] == "DETECTED"
     assert body["checks"][0]["faulty_verdict"] == "FAIL"
     assert body["behavior"]["first_divergence"] is not None
+
+
+def test_fault_experiment_requires_a_property_suite_over_http() -> None:
+    response = client.post(
+        "/api/fault-experiments",
+        json={
+            "model_kind": "fsm",
+            "model": traffic_light(),
+            "fault": DOUBLE_GREEN_FAULT,
+            "properties": [],
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "FAULT_SCHEMA_ERROR"
 
 
 def test_fault_experiment_bad_operator_is_400() -> None:

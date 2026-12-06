@@ -12,8 +12,7 @@ cd LogicForce
 # Backend (Python 3.12+)
 python -m venv .venv
 source .venv/Scripts/activate        # Windows Git Bash; .venv/bin/activate elsewhere
-pip install -r requirements.txt -r requirements-dev.txt
-pip install -e .
+pip install -e ".[dev]"
 
 # Frontend
 cd apps/web && npm install
@@ -22,7 +21,7 @@ cd apps/web && npm install
 Run both:
 
 ```bash
-uvicorn logicForce_api.main:app --port 8000    # terminal 1
+uvicorn logicforge_api.main:app --port 8000    # terminal 1
 cd apps/web && npm run dev                     # terminal 2 — http://localhost:5173
 ```
 
@@ -37,7 +36,7 @@ mypy engines/logic/logic_engine engines/sequential/sequential_engine \
      engines/repair/repair_engine engines/optimize/optimize_engine \
      engines/cpu8086/cpu8086 engines/cosim/cosim_engine engines/numsys/numsys \
      engines/boolean/boolean_engine engines/pic8259/pic8259 \
-     engines/curriculum/curriculum_engine apps/api/logicForce_api
+     engines/curriculum/curriculum_engine apps/api/logicforge_api
 cd apps/web && npm run build
 ```
 
@@ -85,7 +84,7 @@ Results carry scope labels: `EXHAUSTIVE(k)`, `BOUNDED(k)`, `SAMPLED(n)`,
 ## How to add things
 
 **A new API endpoint:** engine function first (with tests), then a thin router
-in `apps/api/logicForce_api/routers/`, typed 4xx mapping in the same style as
+in `apps/api/logicforge_api/routers/`, typed 4xx mapping in the same style as
 `routers/cpu8086.py`, an integration test in `tests/integration/`, and a row in
 `docs/API.md`.
 

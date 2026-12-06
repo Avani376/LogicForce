@@ -39,3 +39,4 @@ logicforge.db-wal
 apps/web/test-results/
 
 .vercel
+.env*

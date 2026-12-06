@@ -17,7 +17,7 @@ def test_ask_exercise_flow() -> None:
     assert body["scope"] == "RULE_BASED"
 
 
-def test_ask_explain_with_evidence_is_engine_grounded() -> None:
+def test_ask_explain_with_evidence_is_marked_user_supplied() -> None:
     context = {
         "trace": [{"kind": "instruction", "step": 1, "ip": 0, "instruction": "HLT", "halted": True}],
         "stop_reason": "hlt",
@@ -25,7 +25,8 @@ def test_ask_explain_with_evidence_is_engine_grounded() -> None:
     response = client.post("/api/assistant/ask", json={"question": "why did it stop?", "context": context})
     assert response.status_code == 200
     body = response.json()
-    assert body["grounding"] == "engine_output"
+    assert body["grounding"] == "user_supplied_evidence"
+    assert body["scope"] == "UNVERIFIED"
     assert body["data"]["explanation"]["kind"] == "cpu_trace"
 
 

@@ -6,16 +6,37 @@
 
 import { useCallback, useState } from 'react'
 
+type ExperimentStatus = 'DETECTED' | 'ESCAPED' | 'FAILED'
+
 interface ExperimentCheck {
   property_id: string
   nominal_verdict: string
   faulty_verdict: string
+  detected: boolean
 }
 
-interface ExperimentResult {
+export interface ExperimentResult extends Record<string, unknown> {
   detected: boolean
+  status: ExperimentStatus
   checks: ExperimentCheck[]
   behavior: { first_divergence: Record<string, unknown> | null }
+}
+
+interface BatchResult {
+  id: string
+  status: ExperimentStatus
+  first_divergence: unknown
+  error: string | null
+}
+
+interface BatchReport {
+  total: number
+  completed_count: number
+  detected_count: number
+  escaped_count: number
+  failed_count: number
+  coverage_pct: number
+  results: BatchResult[]
 }
 
 interface RepairCandidate {
@@ -33,6 +54,7 @@ interface RepairResult {
 interface FaultLabProps {
   circuitDoc: string
   outputSignals: string[]
+  onExperiment: (result: ExperimentResult) => void
 }
 
 const EXAMPLE_COMB_FAULT = {
@@ -67,7 +89,7 @@ const EXAMPLE_FSM_FAULT = {
 
 const EXAMPLE_FSM_INVARIANT = '!(a1 & a2)'
 
-export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Element {
+export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabProps): JSX.Element {
   const [modelKind, setModelKind] = useState<'combinational' | 'fsm'>('combinational')
   const computeCircuitFault = useCallback((): string => {
     let doc: { components?: { id: string; type: string }[] } = {}
@@ -90,10 +112,7 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
   const [batchText, setBatchText] = useState('[]')
   const [batchBusy, setBatchBusy] = useState(false)
   const [batchError, setBatchError] = useState<string | null>(null)
-  const [batchReport, setBatchReport] = useState<{
-    total: number; detected_count: number; coverage_pct: number;
-    results: { id: string; detected: boolean; first_divergence: unknown }[]
-  } | null>(null)
+  const [batchReport, setBatchReport] = useState<BatchReport | null>(null)
   const [experiment, setExperiment] = useState<ExperimentResult | null>(null)
   const [repair, setRepair] = useState<RepairResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -144,6 +163,10 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
           ? (JSON.parse(circuitDoc) as Record<string, unknown>)
           : (JSON.parse(fsmModelText) as Record<string, unknown>)
       const properties: Record<string, unknown>[] = buildProperties(modelKind, invariant, fsmInvariantText)
+      if (properties.length === 0) {
+        setError('Enter a detection invariant before running a fault experiment.')
+        return
+      }
       const response = await fetch('/api/fault-experiments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -154,13 +177,15 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
         setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
         return
       }
-      setExperiment(body as ExperimentResult)
+      const nextExperiment = body as ExperimentResult
+      setExperiment(nextExperiment)
+      onExperiment(nextExperiment)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
-  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText])
+  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties, onExperiment])
 
   const runBatch = useCallback(async (): Promise<void> => {
     setBatchError(null)
@@ -169,34 +194,64 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
     try {
       const faults = JSON.parse(batchText) as Record<string, unknown>[]
       if (!Array.isArray(faults)) { setBatchError('expected a JSON array of faults'); return }
+      if (faults.length === 0) { setBatchError('add at least one fault before calculating coverage'); return }
       const model =
         modelKind === 'combinational'
           ? (JSON.parse(circuitDoc) as Record<string, unknown>)
           : (JSON.parse(fsmModelText) as Record<string, unknown>)
       const properties: Record<string, unknown>[] = buildProperties(modelKind, invariant, fsmInvariantText)
-      const results: { id: string; detected: boolean; first_divergence: unknown }[] = []
-      for (const fault of faults) {
-        const response = await fetch('/api/fault-experiments', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model_kind: modelKind, model, fault, properties }),
-        })
-        const body = await response.json()
-        if (!response.ok) {
-          results.push({ id: String(fault.id ?? '?'), detected: false, first_divergence: null })
-          continue
-        }
-        results.push({
-          id: String(fault.id ?? '?'),
-          detected: (body as ExperimentResult).detected,
-          first_divergence: (body as ExperimentResult).behavior?.first_divergence ?? null,
-        })
+      if (properties.length === 0) {
+        setBatchError('Enter a detection invariant before calculating fault coverage.')
+        return
       }
-      const detected_count = results.filter((r) => r.detected).length
+      const results: BatchResult[] = []
+      for (const fault of faults) {
+        const id = String(fault.id ?? '?')
+        try {
+          const response = await fetch('/api/fault-experiments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model_kind: modelKind, model, fault, properties }),
+          })
+          const body = await response.json() as ExperimentResult & { detail?: { code?: string; message?: string } }
+          if (!response.ok) {
+            results.push({
+              id,
+              status: 'FAILED',
+              first_divergence: null,
+              error: body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`,
+            })
+            continue
+          }
+          const status: ExperimentStatus = body.status === 'DETECTED' || body.status === 'ESCAPED' || body.status === 'FAILED'
+            ? body.status
+            : 'FAILED'
+          results.push({
+            id,
+            status,
+            first_divergence: body.behavior?.first_divergence ?? null,
+            error: status === 'FAILED' ? 'experiment did not produce a conclusive property result' : null,
+          })
+        } catch (cause) {
+          results.push({
+            id,
+            status: 'FAILED',
+            first_divergence: null,
+            error: cause instanceof Error ? cause.message : String(cause),
+          })
+        }
+      }
+      const detected_count = results.filter((result) => result.status === 'DETECTED').length
+      const escaped_count = results.filter((result) => result.status === 'ESCAPED').length
+      const failed_count = results.filter((result) => result.status === 'FAILED').length
+      const completed_count = detected_count + escaped_count
       setBatchReport({
         total: results.length,
+        completed_count,
         detected_count,
-        coverage_pct: results.length > 0 ? Math.round((detected_count / results.length) * 100) : 0,
+        escaped_count,
+        failed_count,
+        coverage_pct: completed_count > 0 ? Math.round((detected_count / completed_count) * 100) : 0,
         results,
       })
     } catch (cause) {
@@ -204,7 +259,7 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
     } finally {
       setBatchBusy(false)
     }
-  }, [batchText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText])
+  }, [batchText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties])
 
   const runRepair = useCallback(async (): Promise<void> => {
     setError(null)
@@ -212,6 +267,11 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
     setBusy(true)
     try {
       const fault = JSON.parse(faultText) as Record<string, unknown>
+      const properties: Record<string, unknown>[] = buildProperties(modelKind, invariant, fsmInvariantText)
+      if (properties.length === 0) {
+        setError('Enter a detection invariant before searching for repairs.')
+        return
+      }
       const model =
         modelKind === 'combinational'
           ? (JSON.parse(circuitDoc) as Record<string, unknown>)
@@ -226,7 +286,6 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
         setError(applyBody.detail?.message ?? applyBody.detail?.code ?? `HTTP ${applyResponse.status}`)
         return
       }
-      const properties: Record<string, unknown>[] = buildProperties(modelKind, invariant, fsmInvariantText)
       const response = await fetch('/api/repair-search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -249,7 +308,7 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
     } finally {
       setBusy(false)
     }
-  }, [faultText, modelKind, circuitDoc, invariant])
+  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties])
 
   return (
     <div className="workspace" aria-label="Fault diagnosis lab">
@@ -355,21 +414,21 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
         {batchReport !== null && (
           <div className="counterexample" aria-label="Fault coverage report">
             <p>
-              <strong>{batchReport.detected_count}/{batchReport.total}</strong> detected ·
-              coverage {batchReport.coverage_pct}%
+              <strong>{batchReport.detected_count}/{batchReport.completed_count}</strong> detected among completed ·
+              {batchReport.escaped_count} escaped · {batchReport.failed_count} failed · coverage {batchReport.coverage_pct}%
             </p>
             <table className="trace-table">
-              <thead><tr><th>fault</th><th>detected</th><th>divergence</th></tr></thead>
+              <thead><tr><th>fault</th><th>status</th><th>details</th></tr></thead>
               <tbody>
                 {batchReport.results.map((r) => (
                   <tr key={r.id}>
                     <td>{r.id}</td>
                     <td>
-                      <span className={`verdict-chip ${r.detected ? 'verdict-PASS' : 'verdict-FAIL'}`}>
-                        {r.detected ? 'YES' : 'ESCAPED'}
+                      <span className={`verdict-chip ${r.status === 'DETECTED' ? 'verdict-PASS' : r.status === 'ESCAPED' ? 'verdict-FAIL' : 'scope-chip'}`}>
+                        {r.status}
                       </span>
                     </td>
-                    <td>{r.first_divergence !== null ? 'yes' : '—'}</td>
+                    <td>{r.error ?? (r.first_divergence !== null ? 'divergence observed' : 'no divergence observed')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -382,10 +441,16 @@ export function FaultLab({ circuitDoc, outputSignals }: FaultLabProps): JSX.Elem
         <section className="panel" aria-label="Diagnosis report">
           <h2>Diagnosis report</h2>
           <p>
-            <span className={`verdict-chip ${experiment.detected ? 'verdict-PASS' : 'verdict-FAIL'}`}>
-              {experiment.detected ? 'DETECTED' : 'NOT DETECTED'}
+            <span className={`verdict-chip ${experiment.status === 'DETECTED' ? 'verdict-PASS' : experiment.status === 'ESCAPED' ? 'verdict-FAIL' : 'scope-chip'}`}>
+              {experiment.status}
             </span>
-            <span className="muted"> the property suite observed faulty behavior</span>
+            <span className="muted">
+              {experiment.status === 'DETECTED'
+                ? ' the property suite observed faulty behavior'
+                : experiment.status === 'ESCAPED'
+                  ? ' the valid property suite did not observe the fault'
+                  : ' the experiment was inconclusive and is not counted as escaped'}
+            </span>
           </p>
           <table className="trace-table">
             <thead>

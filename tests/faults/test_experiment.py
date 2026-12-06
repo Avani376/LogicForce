@@ -118,6 +118,7 @@ def test_fsm_experiment_detects_double_green() -> None:
     )
     assert report.applied is True
     assert report.detected is True
+    assert report.status == "DETECTED"
     assert report.checks[0].nominal_verdict == "PASS"
     assert report.checks[0].faulty_verdict == "FAIL"
     assert report.checks[0].detected is True
@@ -142,6 +143,7 @@ def test_fsm_experiment_undetected_fault_reported_honestly() -> None:
         [SAFETY],
     )
     assert report.detected is False
+    assert report.status == "ESCAPED"
     assert report.checks[0].nominal_verdict == "PASS"
     assert report.checks[0].faulty_verdict == "PASS"
     assert report.checks[0].detected is False
@@ -186,6 +188,7 @@ def test_comb_experiment_undetected_stuck_at_reported_honestly() -> None:
         [MUTUAL_EXCLUSION],
     )
     assert report.detected is False
+    assert report.status == "ESCAPED"
     assert report.behavior["differing_rows"] == 1  # only row a=1,b=1 changes carry
 
 
@@ -227,6 +230,7 @@ def test_report_serialization_shape() -> None:
         "behavior",
         "checks",
         "detected",
+        "status",
     }
     assert set(payload["checks"][0]) == {
         "id",

@@ -199,8 +199,7 @@ python -m venv .venv
 source .venv/Scripts/activate
 # Linux/macOS:
 # source .venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
-pip install -e .
+pip install -e ".[dev]"
 
 # 3. Frontend (second terminal, or after activating the venv)
 cd apps/web && npm install && npm run dev
@@ -284,7 +283,7 @@ CI runs all of the above on every push, plus:
   inputs (divide-by-zero, malformed PIC words, unparseable submissions)
 - **Browser E2E** — Playwright tests across all 7 workspace tabs (real user workflows)
 - **Security scan** — `pip-audit` + `npm audit`
-- **Docker build + smoke test** — all three images built and health-checked
+- **Docker build + smoke test** — the single-origin image is built and health-checked
 
 ## Engineering guarantees
 

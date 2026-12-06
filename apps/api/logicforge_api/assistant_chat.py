@@ -1,6 +1,6 @@
 """Generative chat layer: OpenAI-compatible BYOK, always grounded (assistant.md).
 
-The deterministic router runs first; its answer and the user's engine evidence
+The deterministic router runs first; its answer and any user-provided context
 form the system prompt. The model extends that material â€” it never replaces it.
 The API key is read per-request and never persisted or logged.
 """
@@ -31,9 +31,10 @@ SYSTEM_PROMPT_TEMPLATE = """You are Sparky, the mascot and guide of LogicForge â
 engineering platform where deterministic engines are the single source of truth.
 
 Rules you must follow:
-- The "Grounded material" below was computed by real engines for this user. Build your \
-answer on top of it; never contradict it, never invent simulation results, verification \
-verdicts, counterexamples, or numbers.
+- The "Grounded material" below includes deterministic router output and may include \
+user-provided context. Treat any context marked user-supplied as unverified: never claim \
+it was computed by an engine, and never invent simulation results, verification verdicts, \
+counterexamples, or numbers.
 - If something is not covered by the grounded material or the conversation, say plainly \
 that you don't know and suggest which LogicForge tab would produce the real answer.
 - Keep the mascot's voice: friendly, encouraging, concise (under 180 words unless the \
@@ -41,7 +42,7 @@ user asks for depth). Use "EXHAUSTIVE"/"BOUNDED" scope labels exactly as given.
 - Digital-systems topics only: circuits, Boolean algebra, number systems, sequential \
 logic, the 8086, interrupts and the 8259 PIC, verification, faults, repair, optimization.
 
-Grounded material (from the deterministic router and engines):
+Grounded material (from the deterministic router and user-supplied context):
 {grounded}"""
 
 
@@ -69,7 +70,7 @@ def build_system_prompt(question: str, context: dict[str, Any] | None) -> str:
         "kind": grounded["kind"],
         "grounding": grounded["grounding"],
         "sources": grounded["sources"],
-        "user_engine_evidence": context,
+        "user_supplied_context": context,
     }
     grounded_text = script_safe_json(payload)
     if len(grounded_text) > MAX_GROUNDED_CHARS:

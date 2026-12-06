@@ -10,6 +10,7 @@ import pytest
 from logic_engine import SchemaError
 from logic_engine.hashing import canonical_json
 from sequential_engine import fsm_reachable, fsm_result_to_dict, fsm_simulate, parse_fsm
+from sequential_engine.fsm import MAX_FSM_REACHABILITY_INPUTS
 
 FIXTURE = Path(__file__).resolve().parent.parent / "golden" / "fixtures_fsm" / "fsm_traffic_light.json"
 
@@ -96,7 +97,42 @@ def test_unmatched_input_holds_state_and_is_flagged() -> None:
     result = fsm_simulate(fsm, [{"ped_button": "0"}])
     assert result.cycles[0].state == "north_green"
     assert result.cycles[0].matched is False
+    assert result.cycles[0].transition_index is None
     assert result.unmatched_count == 1
+
+
+def test_fsm_cycles_include_the_exact_fired_transition_index() -> None:
+    doc = {
+        "fsm_schema_version": 1,
+        "inputs": ["x"],
+        "outputs": ["z"],
+        "states": ["A", "B"],
+        "initial": "A",
+        "transitions": [
+            {"from": "A", "when": {"x": "0"}, "to": "A", "outputs": {"z": "0"}},
+            {"from": "A", "when": {"x": "1"}, "to": "B", "outputs": {"z": "1"}},
+            {"from": "B", "when": {"x": "0"}, "to": "A", "outputs": {"z": "0"}},
+            {"from": "B", "when": {"x": "1"}, "to": "B", "outputs": {"z": "1"}},
+        ],
+    }
+    result = fsm_simulate(parse_fsm(doc), [{"x": "0"}, {"x": "1"}])
+    assert [cycle.transition_index for cycle in result.cycles] == [0, 1]
+    assert [row["transition_index"] for row in fsm_result_to_dict(result)["cycles"]] == [0, 1]
+
+
+def test_reachability_rejects_an_unbounded_input_space() -> None:
+    inputs = [f"x{index}" for index in range(MAX_FSM_REACHABILITY_INPUTS + 1)]
+    doc = {
+        "fsm_schema_version": 1,
+        "inputs": inputs,
+        "outputs": [],
+        "states": ["A"],
+        "initial": "A",
+        "transitions": [{"from": "A", "when": {}, "to": "A", "outputs": {}}],
+    }
+    with pytest.raises(SchemaError) as excinfo:
+        fsm_reachable(parse_fsm(doc))
+    assert excinfo.value.code == "FSM_REACHABILITY_INPUT_LIMIT_EXCEEDED"
 
 
 def test_golden_traffic_light_trace() -> None:
@@ -129,7 +165,7 @@ def test_result_serialization_shape() -> None:
     payload = fsm_result_to_dict(fsm_simulate(fsm, fixture["input_sequence"]))
     assert payload["scope"] == fixture["expected"]["scope"]
     assert len(payload["input_hash"]) == 64
-    assert set(payload["cycles"][0]) == {"cycle", "inputs", "state", "outputs", "matched"}
+    assert set(payload["cycles"][0]) == {"cycle", "inputs", "state", "outputs", "matched", "transition_index"}
 
 
 def test_determinism_100_replays() -> None:

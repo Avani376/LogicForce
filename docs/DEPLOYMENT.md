@@ -57,9 +57,12 @@ docker compose up --build
 ## Vercel (serverless, live)
 
 `api/index.py` + `vercel.json` deploy the FastAPI app as a single serverless function
-that also serves the built UI (`SERVE_WEB_DIST` env, `includeFiles` bundles the
-engines, API, and dist). Note: serverless instances have no persistent disk —
-SQLite writes are ephemeral across cold starts.
+that also serves the built UI. `vercel.json` runs the locked frontend build before
+packaging (`SERVE_WEB_DIST` and `includeFiles` bundle the engines, API, and dist).
+`LOGICFORGE_DB` is deliberately routed to `/tmp/logicforce.db` on Vercel so project
+routes can run during a warm invocation. Serverless instances have no persistent,
+shared disk: SQLite writes are ephemeral across cold starts and must not be used for
+durable or multi-instance project storage.
 
 ## Render (Blueprint)
 
@@ -68,12 +71,13 @@ SQLite writes are ephemeral across cold starts.
 
 ## Production readiness checklist (added Phase 6)
 
-The API is stateless and horizontal-scale-ready. The items below are the
-remaining steps between this repo and a shared deployment:
+The deterministic engine routes are stateless, but the optional SQLite persistence
+layer is process-local. The items below are the remaining steps between this repo
+and a shared deployment:
 
-1. **Process model** — run `uvicorn logicforge_api.main:app --workers N` (N = 2×vCPU
-   is a sane start). The app is stateless, so workers scale linearly; the only
-   shared resource is the CPU.
+1. **Process model** — keep SQLite deployments to one process, or replace it with a
+   shared datastore before adding workers/instances. Pure simulation and verification
+   routes may scale independently only when persistence is not in use.
 2. **TLS** — terminate HTTPS at your reverse proxy (Caddy/nginx/cloud LB), or use
    the platform's built-in TLS (Vercel and Render both provide it automatically).
 3. **Monitoring** — every response now carries `X-Process-Time-Ms` and

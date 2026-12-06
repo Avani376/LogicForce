@@ -1,119 +1,264 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 /**
- * Real user workflows across the seven tabs. The suite assumes a fresh API
- * process: run order matters for a few assertions (e.g. session dashboard).
+ * Real user workflows across the workspace. Every test receives Playwright's
+ * isolated page/context fixture; no test depends on activity from another.
  */
 
-test.describe.configure({ mode: 'serial' })
+const WORKSPACE_TABS = ['Circuit', '8086 CPU', 'Verify', 'FSM', 'Faults', 'Explain', 'Visuals'] as const
+const COMPONENT_WIDTH = 110
+const COMPONENT_HEIGHT = 56
+const COMPONENT_HORIZONTAL_GAP = 32
+const COMPONENT_VERTICAL_GAP = 28
 
-let page = null as null | import('@playwright/test').Page
-
-test.beforeAll(async ({ browser }) => {
-  page = await browser.newPage()
-  await page.goto('/')
-  await page.waitForLoadState('domcontentloaded')
-})
-
-test.afterAll(async () => {
-  await page?.close()
-})
-
-const clickTab = async (tab: string): Promise<void> => {
-  if (page === null) throw new Error('page not ready')
-  await page.evaluate((n) => {
-    const el = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === n)
-    if (el) el.click()
-  }, tab)
+interface CanvasComponentPosition {
+  id: string
+  type: string
+  x: number
+  y: number
 }
 
-test('workspace loads with all seven tabs and Sparky', async () => {
-  if (page === null) throw new Error('page not ready')
-  for (const name of ['Circuit', '8086 CPU', 'Verify', 'FSM', 'Faults', 'Explain', 'Visuals']) {
-    const tabButton = page.locator('.tab-btn', { hasText: name })
-    await expect(tabButton.first()).toBeVisible()
+async function openWorkspaceTab(page: Page, name: (typeof WORKSPACE_TABS)[number]): Promise<void> {
+  const tab = page.getByRole('tab', { name, exact: true })
+  await tab.click()
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+}
+
+async function clearCircuit(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Clear', exact: true }).click()
+  await expect(page.locator('[data-component-id]')).toHaveCount(0)
+}
+
+async function canvasComponents(page: Page): Promise<CanvasComponentPosition[]> {
+  return page.locator('[data-component-id]').evaluateAll((nodes) => nodes.map((node) => ({
+    id: node.getAttribute('data-component-id') ?? '',
+    type: node.getAttribute('data-component-type') ?? '',
+    x: Number(node.getAttribute('data-component-x')),
+    y: Number(node.getAttribute('data-component-y')),
+  })))
+}
+
+async function canvasComponent(page: Page, id: string): Promise<CanvasComponentPosition> {
+  const components = await canvasComponents(page)
+  const component = components.find((candidate) => candidate.id === id)
+  if (component === undefined) throw new Error(`Canvas component ${id} was not rendered`)
+  return component
+}
+
+async function dragComponent(page: Page, id: string, dx: number, dy: number): Promise<void> {
+  const body = page.locator(`[data-component-id="${id}"] .io-box`)
+  const box = await body.boundingBox()
+  if (box === null) throw new Error(`Canvas component ${id} has no draggable body`)
+  await page.mouse.move(box.x + 16, box.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 16 + dx, box.y + 14 + dy, { steps: 5 })
+  await page.mouse.up()
+}
+
+function hasRequiredSeparation(first: CanvasComponentPosition, second: CanvasComponentPosition): boolean {
+  return (
+    first.x + COMPONENT_WIDTH + COMPONENT_HORIZONTAL_GAP <= second.x
+    || second.x + COMPONENT_WIDTH + COMPONENT_HORIZONTAL_GAP <= first.x
+    || first.y + COMPONENT_HEIGHT + COMPONENT_VERTICAL_GAP <= second.y
+    || second.y + COMPONENT_HEIGHT + COMPONENT_VERTICAL_GAP <= first.y
+  )
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('tablist', { name: 'Workspace views' })).toBeVisible()
+})
+
+test('workspace loads its tabs and mascot', async ({ page }) => {
+  for (const name of WORKSPACE_TABS) {
+    await expect(page.getByRole('tab', { name, exact: true })).toBeVisible()
   }
-  await expect(page.locator('.sparky-bot')).toBeVisible()
+  await expect(page.getByLabel(/Sparky the mascot/)).toBeVisible()
 })
 
-test('circuit simulates and truth table opens', async () => {
-  if (page === null) throw new Error('page not ready')
-  await clickTab('Circuit')
-  await page.evaluate(() => {
-    const el = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Truth table')
-    if (el) el.click()
-  })
-  await expect(page.locator('.tt-table')).toBeVisible()
-  await expect(page.locator('body')).toContainText('EXHAUSTIVE')
-  // close the modal like a real user would
-  await page.evaluate(() => document.querySelector('.modal-close')?.click())
-  await expect(page.locator('.tt-table')).toHaveCount(0)
+test('circuit truth table opens and closes through its dialog controls', async ({ page }) => {
+  await page.getByRole('button', { name: 'Truth table', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Truth table' })
+  await expect(dialog.locator('.tt-table')).toBeVisible()
+  await expect(dialog).toContainText('EXHAUSTIVE')
+  await dialog.getByRole('button', { name: 'Close truth table' }).click()
+  await expect(dialog).toHaveCount(0)
 })
 
-test('8086 runs the example and halts cleanly', async () => {
-  if (page === null) throw new Error('page not ready')
-  await clickTab('8086 CPU')
-  await page.evaluate(() => {
-    const el = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Run'))
-    if (el) el.click()
+test('new inputs, gates, and outputs use collision-aware placement', async ({ page }) => {
+  await clearCircuit(page)
+  for (const name of ['+ Input', '+ Input', '+ AND', '+ AND', '+ Output', '+ Output']) {
+    await page.getByRole('button', { name, exact: true }).click()
+  }
+
+  const components = await canvasComponents(page)
+  expect(components.filter((component) => component.type === 'INPUT')).toHaveLength(2)
+  expect(components.filter((component) => component.type === 'AND')).toHaveLength(2)
+  expect(components.filter((component) => component.type === 'OUTPUT')).toHaveLength(2)
+  for (let index = 0; index < components.length; index += 1) {
+    for (let otherIndex = index + 1; otherIndex < components.length; otherIndex += 1) {
+      const first = components[index]
+      const second = components[otherIndex]
+      expect(
+        hasRequiredSeparation(first, second),
+        `${first.id} (${first.type}) overlaps or crowds ${second.id} (${second.type})`,
+      ).toBe(true)
+    }
+  }
+})
+
+test('a normal component click selects without creating drag history', async ({ page }) => {
+  const beforeClick = await canvasComponent(page, 'C1')
+  await page.locator('[data-component-id="C1"] .io-box').click()
+  await expect(page.locator('.status-note')).toContainText('Selected: C1')
+  expect(await canvasComponent(page, 'C1')).toMatchObject({ x: beforeClick.x, y: beforeClick.y })
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+})
+
+test('inputs and outputs drag without stealing toggle, pin, or undo interactions', async ({ page }) => {
+  await clearCircuit(page)
+  await page.getByRole('button', { name: '+ Input', exact: true }).click()
+  await page.getByRole('button', { name: '+ Output', exact: true }).click()
+
+  const inputBeforeDrag = await canvasComponent(page, 'C1')
+  await dragComponent(page, 'C1', 72, 44)
+  const inputAfterDrag = await canvasComponent(page, 'C1')
+  expect(inputAfterDrag).not.toMatchObject({ x: inputBeforeDrag.x, y: inputBeforeDrag.y })
+
+  const input = page.locator('[data-component-id="C1"]')
+  const toggle = input.locator('.toggle-target')
+  await expect(toggle).toHaveAttribute('aria-label', /is 0/)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-label', /is 1/)
+
+  await page.locator('[data-pin-component="C1"][data-pin-name="out"]').click()
+  await page.locator('[data-pin-component="C2"][data-pin-name="in"]').click()
+  await expect(page.locator('.wire')).toHaveCount(1)
+  await expect(page.locator('.status-note')).toContainText('Connected C1 → C2.in')
+
+  const outputBeforeDrag = await canvasComponent(page, 'C2')
+  await dragComponent(page, 'C2', 68, 38)
+  const outputAfterDrag = await canvasComponent(page, 'C2')
+  expect(outputAfterDrag).not.toMatchObject({ x: outputBeforeDrag.x, y: outputBeforeDrag.y })
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(() => canvasComponent(page, 'C2')).toMatchObject({
+    x: outputBeforeDrag.x,
+    y: outputBeforeDrag.y,
   })
+})
+
+test('8086 runs the supplied program to HLT', async ({ page }) => {
+  await openWorkspaceTab(page, '8086 CPU')
+  await page.getByRole('button', { name: /Run$/ }).click()
   await expect(page.locator('.trace-table')).toBeVisible()
   await expect(page.locator('body')).toContainText('HLT')
 })
 
-test('verify a combinational invariant', async () => {
-  if (page === null) throw new Error('page not ready')
-  await clickTab('Verify')
-  await page.locator('input[aria-label="Property expression"]').fill('!(sum & carry_out)')
-  await page.locator('.verify-form button', { hasText: 'Verify' }).click()
-  await expect(page.locator('.verdict-chip')).toBeVisible()
+test('Verify shows PASS then a FAIL counterexample and shares verified evidence with Explain', async ({ page }) => {
+  await openWorkspaceTab(page, 'Verify')
+  const expression = page.getByLabel('Property expression')
+  const verify = page.getByRole('button', { name: 'Verify', exact: true })
+
+  await expression.fill('!(sum & carry_out)')
+  await verify.click()
+  await expect(page.locator('.verdict-chip')).toHaveText('PASS')
+
+  await expression.fill('sum')
+  await expect(page.locator('.verify-result')).toHaveCount(0)
+  await verify.click()
+  await expect(page.locator('.verdict-chip')).toHaveText('FAIL')
+  await expect(page.getByRole('heading', { name: 'Counterexample' })).toBeVisible()
+
+  await openWorkspaceTab(page, 'Explain')
+  await expect(page.getByText(/Latest session engine result: latest verification result/)).toBeVisible()
+  await expect(page.getByLabel('Explanation kind')).toHaveValue('verification')
+  await page.getByRole('button', { name: 'Explain', exact: true }).click()
+  await expect(page.locator('.explain-result')).toBeVisible()
+  await expect(page.getByText(/The API analyzed client-supplied JSON/)).toBeVisible()
 })
 
-test('FSM lab simulates and shows the state graph', async () => {
-  if (page === null) throw new Error('page not ready')
-  await clickTab('FSM')
-  await page.evaluate(() => {
-    const el = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Simulate')
-    if (el) el.click()
-  })
-  await expect(page.locator('.fsm-svg')).toBeVisible()
-  await expect(page.locator('.counterexample')).toContainText('cycles')
+test('FSM simulation highlights exact transitions, clears stale output, and replays a counterexample', async ({ page }) => {
+  await openWorkspaceTab(page, 'FSM')
+  const editor = page.getByLabel('FSM editor')
+  const simulate = editor.getByRole('button', { name: 'Simulate', exact: true })
+
+  await simulate.click()
+  await expect(page.getByRole('img', { name: 'FSM state graph' })).toBeVisible()
+  await expect(editor.getByText(/3 cycles/)).toBeVisible()
+  await expect(page.locator('[data-transition-index="4"]')).toHaveAttribute('stroke', '#34c98e')
+
+  await page.getByLabel('Input sequence JSON').fill('[{"x":"0"}]')
+  await expect(editor.getByText(/3 cycles/)).toHaveCount(0)
+  await simulate.click()
+  await expect(editor.getByText(/1 cycles/)).toBeVisible()
+  await expect(page.locator('[data-transition-index="1"]')).toHaveAttribute('stroke', '#34c98e')
+
+  await editor.getByRole('button', { name: 'Reachable states', exact: true }).click()
+  await expect(editor.getByText(/Reachable from A/)).toBeVisible()
+  await editor.getByRole('button', { name: 'Verify', exact: true }).click()
+  await expect(editor.locator('.verdict-chip')).toHaveText('FAIL')
+  await editor.getByRole('button', { name: /Replay counterexample/ }).click()
+  await expect(editor.getByText(/^\d+ cycles$/)).toBeVisible()
 })
 
-test('fault lab runs a detection experiment', async () => {
-  if (page === null) throw new Error('page not ready')
-  await clickTab('Faults')
-  await page.evaluate(() => {
-    const el = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Run detection experiment'))
-    if (el) el.click()
-  })
-  await expect(page.locator('.verdict-chip').first()).toBeVisible()
+test('FSM editor rejects incomplete JSON before running an engine request', async ({ page }) => {
+  await openWorkspaceTab(page, 'FSM')
+  const editor = page.getByLabel('FSM editor')
+  await page.getByLabel('FSM JSON').fill('{"fsm_schema_version":1}')
+  await expect(editor.getByText(/JSON problem:/)).toBeVisible()
+  await expect(editor.getByRole('button', { name: 'Simulate', exact: true })).toBeDisabled()
 })
 
-test('Sparky answers a grounded question', async () => {
-  if (page === null) throw new Error('page not ready')
-  await page.evaluate(() => {
-    const fab = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '💬')
-    if (fab) fab.click()
-  })
-  await page.locator('.sparky-chat-input input').fill('what is a flip-flop?')
-  await page.evaluate(() => {
-    const btn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Ask')
-    if (btn) btn.click()
-  })
-  await expect(page.locator('.sparky-msg-sparky').last()).toContainText('flip-flop')
+test('Fault Lab requires properties, separates failed batch rows, and sends its experiment to Explain', async ({ page }) => {
+  await openWorkspaceTab(page, 'Faults')
+  const setup = page.getByLabel('Fault setup')
+  const runExperiment = setup.getByRole('button', { name: 'Run detection experiment', exact: true })
+
+  await runExperiment.click()
+  await expect(setup.getByText(/Enter a detection invariant/)).toBeVisible()
+
+  await setup.getByRole('button', { name: 'FSM (paste JSON below)', exact: true }).click()
+  await runExperiment.click()
+  const diagnosis = page.getByLabel('Diagnosis report')
+  await expect(diagnosis).toBeVisible()
+  await expect(diagnosis.locator('.verdict-chip')).toHaveText('DETECTED')
+
+  const validFault = JSON.parse(await page.getByLabel('Fault JSON', { exact: true }).inputValue()) as Record<string, unknown>
+  await page.getByLabel('Batch fault JSON array').fill(JSON.stringify([
+    validFault,
+    { id: 'F-invalid', fault_schema_version: 1, operator: 'not_a_fault', target: {}, params: {} },
+  ]))
+  await setup.getByRole('button', { name: 'Run batch coverage', exact: true }).click()
+  const coverage = page.getByLabel('Fault coverage report')
+  await expect(coverage).toContainText('1/1 detected among completed')
+  await expect(coverage).toContainText('1 failed')
+  await expect(coverage.getByText('FAILED', { exact: true })).toBeVisible()
+
+  await setup.getByRole('button', { name: 'Search repairs', exact: true }).click()
+  await expect(page.getByLabel('Repair results')).toContainText('RE-VERIFIED')
+
+  await openWorkspaceTab(page, 'Explain')
+  await expect(page.getByText(/Latest session engine result: latest fault experiment/)).toBeVisible()
+  await expect(page.getByLabel('Explanation kind')).toHaveValue('fault_experiment')
+})
+
+test('Sparky answers a grounded question through its visible chat controls', async ({ page }) => {
+  await page.getByRole('button', { name: 'Open chat with Sparky' }).click()
+  await page.getByLabel('Ask Sparky a question').fill('what is a flip-flop?')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await expect(page.locator('.sparky-msg-sparky').last()).toContainText(/flip-flop/i)
   await expect(page.locator('.sparky-badge-grounded').last()).toBeVisible()
 })
 
-test('visuals dashboard renders session charts', async () => {
-  if (page === null) throw new Error('page not ready')
-  await clickTab('Visuals')
+test('visuals dashboard renders its empty-session layout independently', async ({ page }) => {
+  await openWorkspaceTab(page, 'Visuals')
   await expect(page.locator('.stat-tile')).toHaveCount(4)
   await expect(page.locator('.pipeline-stage')).toHaveCount(9)
   await expect(page.locator('.donut-seg').first()).toBeVisible()
 })
 
-test('API contract: error envelope shape on invalid input', async ({ request }) => {
+test('API contract: invalid input returns the documented error envelope', async ({ request }) => {
   const response = await request.post('/api/8086/run', {
     data: { source: 'FLY AX, 1', max_steps: 10 },
   })
@@ -124,7 +269,7 @@ test('API contract: error envelope shape on invalid input', async ({ request }) 
   expect(typeof body.detail.message).toBe('string')
 })
 
-test('API contract: unknown route is a structured 404', async ({ request }) => {
+test('API contract: unknown route remains a 404', async ({ request }) => {
   const response = await request.get('/api/nonexistent')
   expect(response.status()).toBe(404)
 })
