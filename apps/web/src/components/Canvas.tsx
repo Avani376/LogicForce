@@ -10,6 +10,8 @@ import { useCallback, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import type { PinRefDoc } from '../types'
 import {
+  COMPONENT_HEIGHT,
+  COMPONENT_WIDTH,
   gateWidth,
   inputPins,
   outputPins,
@@ -17,9 +19,10 @@ import {
   type EditorState,
 } from '../lib/circuit'
 
-const GATE_W = 110
-const GATE_H = 56
+const GATE_W = COMPONENT_WIDTH
+const GATE_H = COMPONENT_HEIGHT
 const PIN_R = 6
+const DRAG_THRESHOLD = 4
 
 interface CanvasProps {
   state: EditorState
@@ -60,6 +63,21 @@ function pinPosition(
   return { x: component.x, y }
 }
 
+function isDragExcludedTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.toggle-target, .pin') !== null
+}
+
+interface DragState {
+  id: string
+  pointerId: number
+  startX: number
+  startY: number
+  offsetX: number
+  offsetY: number
+  moved: boolean
+  captureTarget: SVGGElement
+}
+
 export function Canvas(props: CanvasProps): JSX.Element {
   const {
     state,
@@ -77,45 +95,67 @@ export function Canvas(props: CanvasProps): JSX.Element {
   } = props
 
   const svgRef = useRef<SVGSVGElement | null>(null)
-  const dragState = useRef<{ id: string; offsetX: number; offsetY: number } | null>(null)
+  const dragState = useRef<DragState | null>(null)
   const [dragging, setDragging] = useState(false)
 
   const svgPoint = useCallback((event: { clientX: number; clientY: number }) => {
     const svg = svgRef.current
     if (svg === null) return { x: 0, y: 0 }
+    const matrix = svg.getScreenCTM()
+    if (matrix !== null) {
+      const point = svg.createSVGPoint()
+      point.x = event.clientX
+      point.y = event.clientY
+      const localPoint = point.matrixTransform(matrix.inverse())
+      return { x: localPoint.x, y: localPoint.y }
+    }
     const rect = svg.getBoundingClientRect()
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }, [])
 
   const handlePointerDown = useCallback(
     (event: ReactPointerEvent<SVGGElement>, component: EditorComponent): void => {
-      if (component.type === 'INPUT') return // inputs toggle, not drag
+      if (isDragExcludedTarget(event.target)) return
       event.preventDefault()
       const point = svgPoint(event)
       dragState.current = {
         id: component.id,
+        pointerId: event.pointerId,
+        startX: point.x,
+        startY: point.y,
         offsetX: point.x - component.x,
         offsetY: point.y - component.y,
+        moved: false,
+        captureTarget: event.currentTarget,
       }
-      setDragging(true)
       onSelect(component.id)
-      onDragBegin()
-      ;(event.target as Element).setPointerCapture?.(event.pointerId)
+      event.currentTarget.setPointerCapture(event.pointerId)
     },
-    [svgPoint, onSelect, onDragBegin],
+    [svgPoint, onSelect],
   )
 
   const handlePointerMove = useCallback(
     (event: ReactPointerEvent<SVGSVGElement>): void => {
-      if (dragState.current === null) return
+      const drag = dragState.current
+      if (drag === null || drag.pointerId !== event.pointerId) return
       const point = svgPoint(event)
-      const { id, offsetX, offsetY } = dragState.current
-      onMove(id, Math.max(0, point.x - offsetX), Math.max(0, point.y - offsetY))
+      if (!drag.moved) {
+        if (Math.hypot(point.x - drag.startX, point.y - drag.startY) < DRAG_THRESHOLD) return
+        drag.moved = true
+        setDragging(true)
+        onDragBegin()
+      }
+      onMove(drag.id, Math.max(0, point.x - drag.offsetX), Math.max(0, point.y - drag.offsetY))
     },
-    [svgPoint, onMove],
+    [svgPoint, onMove, onDragBegin],
   )
 
-  const endDrag = useCallback((): void => {
+  const endDrag = useCallback((event: ReactPointerEvent<SVGSVGElement>): void => {
+    const drag = dragState.current
+    if (drag === null || drag.pointerId !== event.pointerId) return
+    if (drag.captureTarget.hasPointerCapture(drag.pointerId)) {
+      drag.captureTarget.releasePointerCapture(drag.pointerId)
+    }
     dragState.current = null
     setDragging(false)
   }, [])
@@ -181,7 +221,8 @@ export function Canvas(props: CanvasProps): JSX.Element {
         className="canvas-svg"
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
-        onPointerLeave={endDrag}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
         onClick={() => onSelect(null)}
       >
         <defs>
@@ -211,8 +252,17 @@ export function Canvas(props: CanvasProps): JSX.Element {
                 key={component.id}
                 className={`comp comp-input ${selected ? 'selected' : ''}`}
                 transform={`translate(${component.x}, ${component.y})`}
+                data-component-id={component.id}
+                data-component-type={component.type}
+                data-component-x={component.x}
+                data-component-y={component.y}
+                onPointerDown={(event) => handlePointerDown(event, component)}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onSelect(component.id)
+                }}
               >
-                <title>{`Primary input ${component.ioName}: ${value}. Click the value to toggle 0 → 1 → X.`}</title>
+                <title>{`Primary input ${component.ioName}: ${value}. Click the value to toggle 0 → 1 → X; drag the body to move.`}</title>
                 <rect width={GATE_W} height={GATE_H} rx="8" className="io-box" />
                 <text x="10" y="20" className="comp-title">
                   IN · {component.ioName}
@@ -234,6 +284,8 @@ export function Canvas(props: CanvasProps): JSX.Element {
                 </g>
                 <g
                   className="pin pin-out"
+                  data-pin-component={component.id}
+                  data-pin-name="out"
                   onClick={(event) => {
                     event.stopPropagation()
                     onPinClick({ component: component.id, pin: 'out' })
@@ -252,9 +304,17 @@ export function Canvas(props: CanvasProps): JSX.Element {
                 key={component.id}
                 className={`comp comp-output ${selected ? 'selected' : ''}`}
                 transform={`translate(${component.x}, ${component.y})`}
-                onClick={(event) => event.stopPropagation()}
+                data-component-id={component.id}
+                data-component-type={component.type}
+                data-component-x={component.x}
+                data-component-y={component.y}
+                onPointerDown={(event) => handlePointerDown(event, component)}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onSelect(component.id)
+                }}
               >
-                <title>{`Primary output ${component.ioName}: ${value}`}</title>
+                <title>{`Primary output ${component.ioName}: ${value}. Drag the body to move.`}</title>
                 <rect width={GATE_W} height={GATE_H} rx="8" className="io-box" />
                 <text x="10" y="20" className="comp-title">
                   OUT · {component.ioName}
@@ -265,6 +325,8 @@ export function Canvas(props: CanvasProps): JSX.Element {
                 </text>
                 <g
                   className="pin pin-in"
+                  data-pin-component={component.id}
+                  data-pin-name="in"
                   onClick={(event) => {
                     event.stopPropagation()
                     onPinClick({ component: component.id, pin: 'in' })
@@ -292,6 +354,10 @@ export function Canvas(props: CanvasProps): JSX.Element {
               key={component.id}
               className={`comp comp-gate ${selected ? 'selected' : ''}`}
               transform={`translate(${component.x}, ${component.y})`}
+                data-component-id={component.id}
+                data-component-type={component.type}
+                data-component-x={component.x}
+                data-component-y={component.y}
               onPointerDown={(event) => handlePointerDown(event, component)}
               onClick={(event) => {
                 event.stopPropagation()
@@ -320,6 +386,8 @@ export function Canvas(props: CanvasProps): JSX.Element {
                 <g
                   key={pin}
                   className="pin pin-in"
+                  data-pin-component={component.id}
+                  data-pin-name={pin}
                   onClick={(event) => {
                     event.stopPropagation()
                     onPinClick({ component: component.id, pin })
@@ -338,6 +406,8 @@ export function Canvas(props: CanvasProps): JSX.Element {
                 <g
                   key={pin}
                   className="pin pin-out"
+                  data-pin-component={component.id}
+                  data-pin-name={pin}
                   onClick={(event) => {
                     event.stopPropagation()
                     onPinClick({ component: component.id, pin })

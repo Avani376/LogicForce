@@ -6,11 +6,62 @@ import { expect, test, type Page } from '@playwright/test'
  */
 
 const WORKSPACE_TABS = ['Circuit', '8086 CPU', 'Verify', 'FSM', 'Faults', 'Explain', 'Visuals'] as const
+const COMPONENT_WIDTH = 110
+const COMPONENT_HEIGHT = 56
+const COMPONENT_HORIZONTAL_GAP = 32
+const COMPONENT_VERTICAL_GAP = 28
+
+interface CanvasComponentPosition {
+  id: string
+  type: string
+  x: number
+  y: number
+}
 
 async function openWorkspaceTab(page: Page, name: (typeof WORKSPACE_TABS)[number]): Promise<void> {
   const tab = page.getByRole('tab', { name, exact: true })
   await tab.click()
   await expect(tab).toHaveAttribute('aria-selected', 'true')
+}
+
+async function clearCircuit(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Clear', exact: true }).click()
+  await expect(page.locator('[data-component-id]')).toHaveCount(0)
+}
+
+async function canvasComponents(page: Page): Promise<CanvasComponentPosition[]> {
+  return page.locator('[data-component-id]').evaluateAll((nodes) => nodes.map((node) => ({
+    id: node.getAttribute('data-component-id') ?? '',
+    type: node.getAttribute('data-component-type') ?? '',
+    x: Number(node.getAttribute('data-component-x')),
+    y: Number(node.getAttribute('data-component-y')),
+  })))
+}
+
+async function canvasComponent(page: Page, id: string): Promise<CanvasComponentPosition> {
+  const components = await canvasComponents(page)
+  const component = components.find((candidate) => candidate.id === id)
+  if (component === undefined) throw new Error(`Canvas component ${id} was not rendered`)
+  return component
+}
+
+async function dragComponent(page: Page, id: string, dx: number, dy: number): Promise<void> {
+  const body = page.locator(`[data-component-id="${id}"] .io-box`)
+  const box = await body.boundingBox()
+  if (box === null) throw new Error(`Canvas component ${id} has no draggable body`)
+  await page.mouse.move(box.x + 16, box.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 16 + dx, box.y + 14 + dy, { steps: 5 })
+  await page.mouse.up()
+}
+
+function hasRequiredSeparation(first: CanvasComponentPosition, second: CanvasComponentPosition): boolean {
+  return (
+    first.x + COMPONENT_WIDTH + COMPONENT_HORIZONTAL_GAP <= second.x
+    || second.x + COMPONENT_WIDTH + COMPONENT_HORIZONTAL_GAP <= first.x
+    || first.y + COMPONENT_HEIGHT + COMPONENT_VERTICAL_GAP <= second.y
+    || second.y + COMPONENT_HEIGHT + COMPONENT_VERTICAL_GAP <= first.y
+  )
 }
 
 test.beforeEach(async ({ page }) => {
@@ -32,6 +83,69 @@ test('circuit truth table opens and closes through its dialog controls', async (
   await expect(dialog).toContainText('EXHAUSTIVE')
   await dialog.getByRole('button', { name: 'Close truth table' }).click()
   await expect(dialog).toHaveCount(0)
+})
+
+test('new inputs, gates, and outputs use collision-aware placement', async ({ page }) => {
+  await clearCircuit(page)
+  for (const name of ['+ Input', '+ Input', '+ AND', '+ AND', '+ Output', '+ Output']) {
+    await page.getByRole('button', { name, exact: true }).click()
+  }
+
+  const components = await canvasComponents(page)
+  expect(components.filter((component) => component.type === 'INPUT')).toHaveLength(2)
+  expect(components.filter((component) => component.type === 'AND')).toHaveLength(2)
+  expect(components.filter((component) => component.type === 'OUTPUT')).toHaveLength(2)
+  for (let index = 0; index < components.length; index += 1) {
+    for (let otherIndex = index + 1; otherIndex < components.length; otherIndex += 1) {
+      const first = components[index]
+      const second = components[otherIndex]
+      expect(
+        hasRequiredSeparation(first, second),
+        `${first.id} (${first.type}) overlaps or crowds ${second.id} (${second.type})`,
+      ).toBe(true)
+    }
+  }
+})
+
+test('a normal component click selects without creating drag history', async ({ page }) => {
+  const beforeClick = await canvasComponent(page, 'C1')
+  await page.locator('[data-component-id="C1"] .io-box').click()
+  await expect(page.locator('.status-note')).toContainText('Selected: C1')
+  expect(await canvasComponent(page, 'C1')).toMatchObject({ x: beforeClick.x, y: beforeClick.y })
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+})
+
+test('inputs and outputs drag without stealing toggle, pin, or undo interactions', async ({ page }) => {
+  await clearCircuit(page)
+  await page.getByRole('button', { name: '+ Input', exact: true }).click()
+  await page.getByRole('button', { name: '+ Output', exact: true }).click()
+
+  const inputBeforeDrag = await canvasComponent(page, 'C1')
+  await dragComponent(page, 'C1', 72, 44)
+  const inputAfterDrag = await canvasComponent(page, 'C1')
+  expect(inputAfterDrag).not.toMatchObject({ x: inputBeforeDrag.x, y: inputBeforeDrag.y })
+
+  const input = page.locator('[data-component-id="C1"]')
+  const toggle = input.locator('.toggle-target')
+  await expect(toggle).toHaveAttribute('aria-label', /is 0/)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-label', /is 1/)
+
+  await page.locator('[data-pin-component="C1"][data-pin-name="out"]').click()
+  await page.locator('[data-pin-component="C2"][data-pin-name="in"]').click()
+  await expect(page.locator('.wire')).toHaveCount(1)
+  await expect(page.locator('.status-note')).toContainText('Connected C1 → C2.in')
+
+  const outputBeforeDrag = await canvasComponent(page, 'C2')
+  await dragComponent(page, 'C2', 68, 38)
+  const outputAfterDrag = await canvasComponent(page, 'C2')
+  expect(outputAfterDrag).not.toMatchObject({ x: outputBeforeDrag.x, y: outputBeforeDrag.y })
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(() => canvasComponent(page, 'C2')).toMatchObject({
+    x: outputBeforeDrag.x,
+    y: outputBeforeDrag.y,
+  })
 })
 
 test('8086 runs the supplied program to HLT', async ({ page }) => {

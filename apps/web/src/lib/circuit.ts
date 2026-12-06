@@ -41,6 +41,44 @@ export interface EditorState {
   nextAutoId: number
 }
 
+/** Shared visual geometry for editor placement and SVG rendering. */
+export const COMPONENT_WIDTH = 110
+export const COMPONENT_HEIGHT = 56
+export const COMPONENT_HORIZONTAL_GAP = 32
+export const COMPONENT_VERTICAL_GAP = 28
+
+export interface ComponentPosition {
+  x: number
+  y: number
+}
+
+function placementConflicts(candidate: ComponentPosition, existing: Pick<EditorComponent, 'x' | 'y'>): boolean {
+  return (
+    candidate.x < existing.x + COMPONENT_WIDTH + COMPONENT_HORIZONTAL_GAP
+    && existing.x < candidate.x + COMPONENT_WIDTH + COMPONENT_HORIZONTAL_GAP
+    && candidate.y < existing.y + COMPONENT_HEIGHT + COMPONENT_VERTICAL_GAP
+    && existing.y < candidate.y + COMPONENT_HEIGHT + COMPONENT_VERTICAL_GAP
+  )
+}
+
+/**
+ * Choose the first clear position in a vertical grid from a preferred anchor.
+ * The grid pitch includes the component body and the minimum visual gap, so
+ * every returned location clears every existing component in both axes.
+ */
+export function findAvailableComponentPosition(
+  components: readonly Pick<EditorComponent, 'x' | 'y'>[],
+  preferred: ComponentPosition,
+): ComponentPosition {
+  const x = Math.max(0, preferred.x)
+  const startY = Math.max(0, preferred.y)
+  const rowHeight = COMPONENT_HEIGHT + COMPONENT_VERTICAL_GAP
+  for (let row = 0; ; row += 1) {
+    const candidate = { x, y: startY + row * rowHeight }
+    if (!components.some((component) => placementConflicts(candidate, component))) return candidate
+  }
+}
+
 export const GATE_TYPES: ComponentType[] = [
   'AND',
   'OR',

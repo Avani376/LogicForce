@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  ComponentType,
   HealthStatus,
   ExplanationEvidence,
   PinRefDoc,
@@ -22,6 +23,7 @@ import {
   addComponent,
   connectPins,
   deleteComponent,
+  findAvailableComponentPosition,
   fromDoc,
   GATE_TYPES,
   halfAdderExample,
@@ -46,6 +48,11 @@ import { ExplainPanel } from './components/ExplainPanel'
 
 const STORAGE_KEY = 'logicforge.circuit.v1'
 const SEQ_CYCLES = 8
+const COMPONENT_PLACEMENT_ANCHORS = {
+  INPUT: { x: 40, y: 80 },
+  GATE: { x: 220, y: 120 },
+  OUTPUT: { x: 480, y: 80 },
+} as const
 
 
 type WorkspaceTab = 'circuit' | '8086' | 'verify' | 'fsm' | 'faults' | 'explain' | 'visuals'
@@ -236,16 +243,14 @@ export function App(): JSX.Element {
   }, [present, commit])
 
   // --- toolbar actions -------------------------------------------------------
-  const handleAdd = useCallback((type: string): void => {
-    const x = 220 + ((present.components.length * 37) % 220)
-    const y = 120 + ((present.components.length * 53) % 180)
-    commit(addComponent(present, type as never, x, y)); setStatusMsg(`Added ${type}`)
+  const handleAdd = useCallback((type: ComponentType): void => {
+    const position = findAvailableComponentPosition(present.components, COMPONENT_PLACEMENT_ANCHORS.GATE)
+    commit(addComponent(present, type, position.x, position.y)); setStatusMsg(`Added ${type}`)
   }, [present, commit])
 
   const handleAddPrimary = useCallback((kind: 'INPUT' | 'OUTPUT'): void => {
-    const x = kind === 'INPUT' ? 40 : 480
-    const y = 120 + ((present.components.length * 41) % 200)
-    commit(addComponent(present, kind, x, y)); setStatusMsg(`Added ${kind}`)
+    const position = findAvailableComponentPosition(present.components, COMPONENT_PLACEMENT_ANCHORS[kind])
+    commit(addComponent(present, kind, position.x, position.y)); setStatusMsg(`Added ${kind}`)
   }, [present, commit])
 
   const handleSave = useCallback((): void => {
