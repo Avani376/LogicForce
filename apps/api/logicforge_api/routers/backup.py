@@ -30,9 +30,9 @@ def backup_endpoint(_auth: None = Depends(auth.require_write_auth)) -> dict[str,
     target_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     target = target_dir / f"logicforge-backup-{stamp}.db"
-    source = connect()
     sink = sqlite3.connect(str(target))
     with write_lock():
+        source = connect()
         source.backup(sink)
     sink.close()
     return {"backup": str(target), "bytes": target.stat().st_size, "created_at": stamp}

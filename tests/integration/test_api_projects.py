@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 from fastapi.testclient import TestClient
 from logicforge_api import persistence
 from logicforge_api.persistence import (
     add_version,
+    delete_project,
     get_project,
     get_version,
     list_versions,
@@ -38,6 +42,29 @@ class TestPersistenceLayer:
         assert [v["label"] for v in versions] == ["v2", "v1"]  # newest first
         doc = get_version("p2", versions[1]["id"])
         assert doc == {"components": [{"id": "old"}]}  # v1 unchanged by v2
+
+    def test_project_delete_cascades_to_versions(self) -> None:
+        _reset_db()
+        save_project("cascade", "Counter", {"components": []})
+        add_version("cascade", "v1", {"components": [{"id": "old"}]})
+        assert delete_project("cascade") is True
+        assert list_versions("cascade") == []
+
+    def test_concurrent_upserts_return_the_callers_own_document(self) -> None:
+        _reset_db()
+        workers = 12
+        barrier = Barrier(workers)
+
+        def write(index: int):
+            barrier.wait()
+            return save_project("shared", f"writer-{index}", {"writer": index})
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            records = list(pool.map(write, range(workers)))
+
+        for index, record in enumerate(records):
+            assert record.name == f"writer-{index}"
+            assert record.document == {"writer": index}
 
     def test_missing_project_and_version_are_none(self) -> None:
         _reset_db()
