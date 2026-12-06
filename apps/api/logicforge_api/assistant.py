@@ -136,7 +136,7 @@ def _validate(question: str, context: Any) -> str:
     if len(question.strip()) > MAX_QUESTION_CHARS:
         raise AssistantError("EMPTY_QUESTION", f"question exceeds {MAX_QUESTION_CHARS} characters")
     if context is not None and not isinstance(context, dict):
-        raise AssistantError("BAD_CONTEXT", "context must be a JSON object of engine evidence")
+        raise AssistantError("BAD_CONTEXT", "context must be a JSON object of user-supplied evidence")
     return question.strip().lower()
 
 
@@ -211,24 +211,26 @@ def _infer_explanation_kind(context: dict[str, Any]) -> str | None:
     """Deterministic kind inference from evidence shape (assistant.md)."""
     if "trace" in context and "stop_reason" in context:
         return "cpu_trace"
+    if "trace" in context and "outputs" in context:
+        return "circuit_simulation"
     if "verdict" in context or "report" in context or "counterexample" in context:
         return "verification"
-    if "experiments" in context or "detection" in context:
+    if "experiments" in context or "detection" in context or ("checks" in context and "detected" in context):
         return "fault_experiment"
     if "circuit_events" in context or "cpu_events" in context:
         return "cosim"
-    if "rows" in context or "outputs" in context and "inputs" in context:
+    if "rows" in context:
         return "circuit_truth_table"
     return None
 
 
 def _explain_answer(question: str, context: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
-    """(body, grounded) — grounded is True only when the engine produced the answer."""
+    """Return a deterministic analysis of supplied context without asserting its provenance."""
     if context is None:
         return (
             {
                 "answer": (
-                    "I can explain that from real engine output — but I need the evidence. "
+                    "I can analyze an engine result — but I need the evidence. "
                     "Run a simulation, verification, or trace first, then ask again with the "
                     "result attached (the panels do this automatically). I will not invent "
                     "an explanation without it."
@@ -242,8 +244,8 @@ def _explain_answer(question: str, context: dict[str, Any] | None) -> tuple[dict
         return {
             "answer": (
                 "That evidence doesn't match a shape I can explain (cpu_trace, "
-                "verification, fault_experiment, cosim, or circuit_truth_table). "
-                "Attach the full engine output and I'll ground the answer in it."
+                "circuit_simulation, verification, fault_experiment, cosim, or circuit_truth_table). "
+                "Provide a complete result in one of those shapes."
             ),
             "data": {},
         }, False
@@ -258,7 +260,9 @@ def _explain_answer(question: str, context: dict[str, Any] | None) -> tuple[dict
         first_texts = [str(f.get("text", "")) for f in findings[:3]]
         return (
             {
-                "answer": summary + (" " + " ".join(first_texts) if first_texts else ""),
+                "answer": "Analysis of user-supplied evidence (not authenticated): "
+                + summary
+                + (" " + " ".join(first_texts) if first_texts else ""),
                 "data": {"explanation": explanation},
             },
             True,
@@ -267,8 +271,8 @@ def _explain_answer(question: str, context: dict[str, Any] | None) -> tuple[dict
         return (
             {
                 "answer": (
-                    f"I could not ground an explanation in that evidence ({exc}). "
-                    "Run the engine step again and attach its output — I only explain real results."
+                    f"I could not analyze that supplied evidence ({exc}). "
+                    "Run the engine step again and attach its complete output."
                 ),
                 "data": {},
             },
@@ -308,13 +312,13 @@ def ask(question: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
 
     wants_explanation = any(word in lowered for word in ("why", "explain", "trace", "counterexample", "fail"))
     if wants_explanation and context is not None:
-        body, grounded = _explain_answer(lowered, context)
+        body, explained = _explain_answer(lowered, context)
         return {
             "answer": body["answer"],
-            "grounding": "engine_output" if grounded else "guidance",
+            "grounding": "user_supplied_evidence" if explained else "guidance",
             "kind": "explain",
-            "scope": "EXHAUSTIVE" if grounded else "RULE_BASED",
-            "sources": ["verify_engine explain 0.9.0"] if grounded else ["product docs"],
+            "scope": "UNVERIFIED" if explained else "RULE_BASED",
+            "sources": ["user-supplied context", "verify_engine explain 0.9.0"] if explained else ["product docs"],
             "suggestions": ["Open the Explain tab to see the full evidence →"],
             "data": body["data"],
         }

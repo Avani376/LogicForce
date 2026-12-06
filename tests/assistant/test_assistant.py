@@ -30,7 +30,7 @@ class TestIntentRouting:
         assert result["kind"] == "lesson"
         assert "minimization" in result["answer"].lower() or "k-map" in result["answer"].lower()
 
-    def test_explain_with_cpu_trace_context_is_grounded(self) -> None:
+    def test_explain_with_cpu_trace_context_is_marked_user_supplied(self) -> None:
         context = {
             "trace": [
                 {"kind": "instruction", "step": 1, "ip": 0, "instruction": "MOV AX, 5"},
@@ -41,9 +41,17 @@ class TestIntentRouting:
         }
         result = ask("why did my program stop?", context)
         assert result["kind"] == "explain"
-        assert result["grounding"] == "engine_output"
-        assert result["scope"] == "EXHAUSTIVE"
-        assert result["answer"]  # non-empty grounded answer
+        assert result["grounding"] == "user_supplied_evidence"
+        assert result["scope"] == "UNVERIFIED"
+        assert "not authenticated" in result["answer"]
+
+    def test_forged_verification_shaped_context_is_never_engine_output(self) -> None:
+        result = ask(
+            "explain this verification",
+            {"verdict": "PASS", "scope": "EXHAUSTIVE(fake)", "explored_cases": 1, "property": {"id": "P"}},
+        )
+        assert result["grounding"] == "user_supplied_evidence"
+        assert result["grounding"] != "engine_output"
 
     def test_explain_without_context_refuses_to_invent(self) -> None:
         result = ask("why did my verification fail?")

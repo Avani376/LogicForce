@@ -1,7 +1,7 @@
 """Explanation endpoint (Phase 9).
 
-POST /api/explain — evidence-grounded explanations from engine output.
-Deterministic, rule-based, no LLM. Every finding cites trace steps.
+POST /api/explain — deterministic explanations of supplied evidence.
+The client chooses the evidence, so this endpoint never authenticates it as engine output.
 """
 
 from __future__ import annotations
@@ -47,4 +47,5 @@ def explain_endpoint(request: ExplainRequest) -> dict[str, Any]:
         ) from exc
     result = explanation_to_dict(report)
     result["question"] = request.question
+    result["evidence_origin"] = "client_supplied"
     return result
