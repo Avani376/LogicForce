@@ -18,6 +18,9 @@ FSM_SCHEMA_VERSION = 1
 #: Hard bound for simulation length.
 MAX_FSM_CYCLES = 256
 
+#: Reachability enumerates every input vector, so retain an honest finite bound.
+MAX_FSM_REACHABILITY_INPUTS = 12
+
 #: FSM abstraction is binary — unknowns do not exist at this level.
 VALID = ("0", "1")
 
@@ -47,6 +50,7 @@ class FSMCycle:
     state: str
     outputs: dict[str, str]
     matched: bool
+    transition_index: int | None
 
 
 @dataclass(frozen=True)
@@ -214,11 +218,13 @@ def fsm_simulate(fsm: FSM, input_sequence: Sequence[Mapping[str, str]]) -> FSMRe
     state = fsm.initial
     for cycle, vector in enumerate(normalized):
         matched = False
+        transition_index: int | None = None
         next_outputs: dict[str, str] = {}
         next_state = state
-        for transition in fsm.transitions:
+        for index, transition in enumerate(fsm.transitions):
             if transition.source == state and _matches(transition.when, vector):
                 matched = True
+                transition_index = index
                 next_state = transition.target
                 next_outputs = dict(transition.outputs)
                 break
@@ -231,6 +237,7 @@ def fsm_simulate(fsm: FSM, input_sequence: Sequence[Mapping[str, str]]) -> FSMRe
                 state=state,
                 outputs=next_outputs,
                 matched=matched,
+                transition_index=transition_index,
             )
         )
         state = next_state
@@ -253,8 +260,13 @@ def fsm_reachable(fsm: FSM) -> tuple[tuple[str, ...], str]:
     ``EXHAUSTIVE(states)`` claim over the *declared model* — no assumption about
     behavior beyond it.
     """
-    alphabet: list[dict[str, str]] = []
     width = len(fsm.inputs)
+    if width > MAX_FSM_REACHABILITY_INPUTS:
+        raise SchemaError(
+            "FSM_REACHABILITY_INPUT_LIMIT_EXCEEDED",
+            f"{width} FSM inputs exceed the exhaustive reachability limit of {MAX_FSM_REACHABILITY_INPUTS}",
+        )
+    alphabet: list[dict[str, str]] = []
     for index in range(1 << width):
         vector = {
             name: ("1" if (index >> (width - 1 - position)) & 1 else "0") for position, name in enumerate(fsm.inputs)
@@ -306,6 +318,7 @@ def fsm_result_to_dict(result: FSMResult) -> dict[str, object]:
                 "state": row.state,
                 "outputs": row.outputs,
                 "matched": row.matched,
+                "transition_index": row.transition_index,
             }
             for row in result.cycles
         ],

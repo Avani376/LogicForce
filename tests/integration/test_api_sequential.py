@@ -139,6 +139,7 @@ def test_fsm_simulate_matches_golden() -> None:
     assert body["final_state"] == fixture["expected"]["final_state"]
     assert body["scope"] == fixture["expected"]["scope"]
     assert [row["state"] for row in body["cycles"]] == [row["state"] for row in fixture["expected"]["cycles"]]
+    assert [row["transition_index"] for row in body["cycles"]] == [0, 1, 2, 3, 3, 4, 5, 0]
 
 
 def test_fsm_ambiguity_is_400() -> None:
@@ -164,3 +165,21 @@ def test_fsm_malformed_is_400_typed() -> None:
     response = client.post("/api/fsm/reachable", json={"fsm": {"fsm_schema_version": 9}})
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "FSM_SCHEMA_ERROR"
+
+
+def test_fsm_reachable_rejects_an_excessive_input_space() -> None:
+    response = client.post(
+        "/api/fsm/reachable",
+        json={
+            "fsm": {
+                "fsm_schema_version": 1,
+                "inputs": [f"x{index}" for index in range(13)],
+                "outputs": [],
+                "states": ["A"],
+                "initial": "A",
+                "transitions": [{"from": "A", "when": {}, "to": "A", "outputs": {}}],
+            }
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "FSM_REACHABILITY_INPUT_LIMIT_EXCEEDED"
