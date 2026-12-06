@@ -234,24 +234,22 @@ def test_stuck_at_empty_target_component_id_rejected() -> None:
     assert excinfo.value.code == "FAULT_TARGET_NOT_FOUND"
 
 
-def test_fault_experiment_empty_suite_is_honestly_undetected() -> None:
-    """A behavior probe without properties cannot detect anything — detected=false
-    is the honest answer, and the probe still runs."""
-    report = run_fault_experiment(
-        "fsm",
-        TRAFFIC_LIGHT,
-        {
-            "fault_schema_version": 1,
-            "id": "F",
-            "operator": "transition_redirect",
-            "target": {"transition_index": 1},
-            "params": {"to": "east_green", "set_outputs": {"north_green": "1", "east_green": "1"}},
-        },
-        [],
-    )
-    assert report.detected is False
-    assert report.checks == ()
-    assert report.behavior["first_divergence"] is not None
+def test_fault_experiment_requires_a_property_suite() -> None:
+    """Fault coverage cannot call a fault escaped without a detection criterion."""
+    with pytest.raises(SchemaError) as excinfo:
+        run_fault_experiment(
+            "fsm",
+            TRAFFIC_LIGHT,
+            {
+                "fault_schema_version": 1,
+                "id": "F",
+                "operator": "transition_redirect",
+                "target": {"transition_index": 1},
+                "params": {"to": "east_green", "set_outputs": {"north_green": "1", "east_green": "1"}},
+            },
+            [],
+        )
+    assert excinfo.value.code == "FAULT_SCHEMA_ERROR"
 
 
 def test_repair_search_requires_a_property_suite() -> None:

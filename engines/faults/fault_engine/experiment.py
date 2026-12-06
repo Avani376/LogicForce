@@ -50,6 +50,7 @@ class FaultExperimentReport:
     behavior: dict[str, object]
     checks: tuple[CheckResult, ...]
     detected: bool
+    status: str
 
 
 def _doc_hash(doc: Mapping[str, object]) -> str:
@@ -195,6 +196,8 @@ def run_fault_experiment(
             f"model_kind must be 'fsm' or 'combinational', got {model_kind!r}",
         )
     properties_list = list(properties)
+    if not properties_list:
+        raise SchemaError("FAULT_SCHEMA_ERROR", "fault experiments require at least one property")
 
     faulty_model = apply_fault(model_kind, model, fault)
     nominal_hash = _doc_hash(model)
@@ -233,6 +236,13 @@ def run_fault_experiment(
             )
         )
 
+    if detected:
+        status = "DETECTED"
+    elif all(check.nominal_verdict == "PASS" and check.faulty_verdict == "PASS" for check in checks):
+        status = "ESCAPED"
+    else:
+        status = "FAILED"
+
     payload = {
         "model_kind": model_kind,
         "model": dict(model),
@@ -249,6 +259,7 @@ def run_fault_experiment(
         behavior=behavior,
         checks=tuple(checks),
         detected=detected,
+        status=status,
     )
 
 
@@ -274,6 +285,7 @@ def fault_experiment_report_to_dict(report: FaultExperimentReport) -> dict[str, 
             for check in report.checks
         ],
         "detected": report.detected,
+        "status": report.status,
     }
 
 
