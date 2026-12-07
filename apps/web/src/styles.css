@@ -623,6 +623,12 @@ button:disabled {
 .cpu8086-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 .cpu8086-controls label { min-width: 0; }
 .cpu8086-controls input[type=number] { width: 80px; background: var(--bg); color: var(--ink); border: 1px solid var(--panel-edge); border-radius: 4px; padding: 4px; }
+.pic-advanced-panel { margin-top: 14px; }
+.pic-advanced-panel > .muted { margin: 8px 0; }
+.pic-interrupt-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px 12px; margin: 10px 0; }
+.pic-interrupt-controls .field-label { margin: 0; }
+.pic-interrupt-controls input, .pic-interrupt-controls select { box-sizing: border-box; width: 100%; margin-top: 4px; background: var(--bg); color: var(--ink); border: 1px solid var(--panel-edge); border-radius: 4px; padding: 6px; }
+.pic-simulation-result { margin-top: 10px; }
 .execution-result { margin-bottom: 14px; padding: 12px; background: var(--bg); border: 1px solid var(--panel-edge); border-radius: 8px; }
 .execution-result h3 { margin: 0 0 8px; }
 .execution-result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 6px; margin: 0; }

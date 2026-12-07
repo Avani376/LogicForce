@@ -179,6 +179,26 @@ test('8086 reports real execution results and clears stale output after source c
   await expect(result).not.toContainText('AX = 15')
 })
 
+test('8086 keeps PIC simulation advanced and builds its request from simple controls', async ({ page }) => {
+  await openWorkspaceTab(page, '8086 CPU')
+  const advanced = page.locator('details.pic-advanced-panel')
+
+  await expect(advanced).not.toHaveAttribute('open', '')
+  await expect(page.getByLabel('PIC scheduled events as JSON')).toHaveCount(0)
+  await expect(page.locator('.cpu8086-editor textarea')).toHaveCount(1)
+
+  await advanced.locator('summary').click()
+  await expect(advanced).toHaveAttribute('open', '')
+  await page.getByLabel('PIC base vector').fill('8')
+  await page.getByLabel('PIC interrupt line').selectOption('2')
+  await page.getByLabel('PIC request timing').fill('3')
+  await page.getByRole('button', { name: 'Simulate interrupt request', exact: true }).click()
+
+  const picResult = advanced.getByLabel('PIC simulation result')
+  await expect(picResult).toContainText('Resolved EXHAUSTIVE(1)')
+  await expect(picResult).toContainText('after instruction 3: IR2 → vector 10')
+})
+
 test('8086 distinguishes breakpoint, step-limit, and assembly-error feedback', async ({ page }) => {
   await openWorkspaceTab(page, '8086 CPU')
   const source = page.getByLabel('8086 assembly source code')
