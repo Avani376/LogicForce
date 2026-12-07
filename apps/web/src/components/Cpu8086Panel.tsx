@@ -3,7 +3,7 @@
  * Talks to /api/8086/* — the engine computes, this panel displays.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import { playError, playRunDone } from '../lib/sounds'
 import { emitSparky } from './Sparky'
@@ -31,6 +31,7 @@ interface MemoryDump {
 
 interface RunResult {
     stop_reason: string
+    executed_instructions: number
     registers: Record<string, number>
     flags: Record<string, number>
     trace: TraceEntry[]
@@ -62,7 +63,28 @@ sum:
 
 const WORD_REGS = ['AX', 'BX', 'CX', 'DX', 'SI', 'DI', 'BP', 'SP', 'IP']
 
+const SEGMENT_REGS = ['CS', 'DS', 'SS', 'ES']
+
+const REGISTER_NAMES = [...WORD_REGS, ...SEGMENT_REGS]
+
 const FLAG_NAMES = ['CF', 'PF', 'AF', 'ZF', 'SF', 'OF', 'IF', 'DF']
+
+function formatHex(value: number): string {
+    return `0x${value.toString(16).toUpperCase().padStart(4, '0')}`
+}
+
+function stopReasonPresentation(stopReason: string): { label: string; className: string } {
+    switch (stopReason) {
+        case 'hlt':
+            return { label: 'Halted successfully (HLT)', className: 'execution-status-hlt' }
+        case 'breakpoint':
+            return { label: 'Paused at breakpoint', className: 'execution-status-breakpoint' }
+        case 'max_steps':
+            return { label: 'Step limit reached', className: 'execution-status-limit' }
+        default:
+            return { label: `Stopped (${stopReason})`, className: 'execution-status-unknown' }
+    }
+}
 
 export function Cpu8086Panel(): JSX.Element {
     const [source, setSource] = useState(DEFAULT_PROGRAM)
@@ -74,9 +96,11 @@ export function Cpu8086Panel(): JSX.Element {
     const [picResult, setPicResult] = useState<PicResult | null>(null)
     const [picError, setPicError] = useState<string | null>(null)
     const [running, setRunning] = useState(false)
+    const [sourceChanged, setSourceChanged] = useState(false)
     const [breakpointsText, setBreakpointsText] = useState('')
     const [memOffset, setMemOffset] = useState(0x300)
     const [memLength, setMemLength] = useState(16)
+    const runRequest = useRef(0)
 
     const parseBreakpoints = useCallback((): number[] => {
         return breakpointsText
@@ -87,7 +111,11 @@ export function Cpu8086Panel(): JSX.Element {
     }, [breakpointsText])
 
     const run = useCallback(async (): Promise<void> => {
+        const requestId = runRequest.current + 1
+        runRequest.current = requestId
         setError(null)
+        setResult(null)
+        setSourceChanged(false)
         setRunning(true)
         try {
             const response = await fetch('/api/8086/run', {
@@ -105,10 +133,13 @@ export function Cpu8086Panel(): JSX.Element {
             })
             if (!response.ok) {
                 const body = await response.json()
-                setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+                if (requestId === runRequest.current) {
+                    setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+                }
                 return
             }
             const body = (await response.json()) as RunResult
+            if (requestId !== runRequest.current) return
             setResult(body)
             playRunDone()
             if (body.stop_reason === 'hlt') {
@@ -120,13 +151,24 @@ export function Cpu8086Panel(): JSX.Element {
                 emitSparky({ mood: 'thinking', message: `Run bounded at ${body.trace.length} steps (stop_reason: ${body.stop_reason}).` })
             }
         } catch (cause) {
+            if (requestId !== runRequest.current) return
             playError()
             emitSparky({ mood: 'sad', message: 'That run hit an error — check the message above, the assembler is very specific!' })
             setError(cause instanceof Error ? cause.message : String(cause))
         } finally {
-            setRunning(false)
+            if (requestId === runRequest.current) setRunning(false)
         }
     }, [source, maxSteps, parseBreakpoints, memOffset, memLength])
+
+    const handleSourceChange = useCallback((nextSource: string): void => {
+        runRequest.current += 1
+        setSource(nextSource)
+        setResult(null)
+        setError(null)
+        setPicResult(null)
+        setSourceChanged(true)
+        setRunning(false)
+    }, [])
 
     const runPic = useCallback(async (): Promise<void> => {
         setPicError(null)
@@ -157,11 +199,12 @@ export function Cpu8086Panel(): JSX.Element {
         }
     }, [picBase, picEvents, source, maxSteps])
 
-    useEffect(() => { void run() }, []) // initial run
-
     const regs = result?.registers ?? {}
     const flags = result?.flags ?? {}
     const trace = result?.trace ?? []
+    const modifiedRegisters = new Set(trace.flatMap((entry) => Object.keys(entry.register_changes)))
+    const executedInstructions = result?.executed_instructions ?? 0
+    const stopPresentation = result === null ? null : stopReasonPresentation(result.stop_reason)
 
     return (
         <div className="cpu8086-panel">
@@ -172,7 +215,7 @@ export function Cpu8086Panel(): JSX.Element {
                     <textarea
                         className="asm-editor"
                         value={source}
-                        onChange={(e) => setSource(e.target.value)}
+                        onChange={(e) => handleSourceChange(e.target.value)}
                         rows={14}
                         spellCheck={false}
                         aria-label="8086 assembly source code"
@@ -180,6 +223,7 @@ export function Cpu8086Panel(): JSX.Element {
                     <div className="cpu8086-controls">
                         <label>
                             max_steps: <input type="number" value={maxSteps} min={1} max={100000}
+                                aria-label="Maximum execution steps"
                                 onChange={(e) => setMaxSteps(Number(e.target.value) || 200)} />
                         </label>
                         <label>
@@ -204,7 +248,7 @@ export function Cpu8086Panel(): JSX.Element {
                                 onChange={(e) => setMemLength(Number(e.target.value) || 16)} />
                         </label>
                     </div>
-                    {error && <p className="banner-error">{error}</p>}
+                    {error && <p className="banner-error" role="alert">Execution error: {error}</p>}
                     <h3>8259 PIC (Phase C7)</h3>
                     <div className="cpu8086-controls">
                         <label>
@@ -239,15 +283,59 @@ export function Cpu8086Panel(): JSX.Element {
                     )}
                 </div>
                 <div className="cpu8086-state">
-                    <h3>Registers</h3>
-                    <div className="reg-grid">
-                        {WORD_REGS.map((name) => (
-                            <div key={name} className="reg-item">
-                                <span className="reg-name">{name}</span>
-                                <span className="reg-value">{(regs[name] ?? 0).toString(16).toUpperCase().padStart(4, '0')}</span>
-                            </div>
-                        ))}
-                    </div>
+                    <section className="execution-result" aria-label="Execution result" aria-live="polite" aria-busy={running}>
+                        <h3>Execution Result</h3>
+                        {running && <p className="execution-empty" role="status">Running program…</p>}
+                        {!running && result === null && error !== null && (
+                            <p className="execution-empty execution-failed">Execution failed. Correct the error and run again.</p>
+                        )}
+                        {!running && result === null && error === null && (
+                            <p className="execution-empty">
+                                {sourceChanged
+                                    ? 'Source changed — run the program to refresh execution results.'
+                                    : 'No program has been executed.'}
+                            </p>
+                        )}
+                        {result !== null && stopPresentation !== null && (
+                            <>
+                                <dl className="execution-result-grid">
+                                    <div className="execution-metric execution-metric-primary">
+                                        <dt>Final AX</dt>
+                                        <dd>AX = {regs.AX ?? 0}<span>HEX = {formatHex(regs.AX ?? 0)}</span></dd>
+                                    </div>
+                                    {(['BX', 'CX', 'DX'] as const).map((name) => (
+                                        <div key={name} className="execution-metric">
+                                            <dt>Final {name}</dt>
+                                            <dd>{name} = {regs[name] ?? 0}<span>{formatHex(regs[name] ?? 0)}</span></dd>
+                                        </div>
+                                    ))}
+                                </dl>
+                                <p className="execution-detail">
+                                    <span>Status</span><strong className={stopPresentation.className}>{stopPresentation.label}</strong>
+                                </p>
+                                <p className="execution-detail">
+                                    <span>Instructions</span><strong>{executedInstructions}</strong>
+                                </p>
+                            </>
+                        )}
+                    </section>
+
+                    <section className="cpu-registers" aria-label="8086 register state">
+                        <h3>Registers</h3>
+                        <div className="reg-grid">
+                            {REGISTER_NAMES.map((name) => {
+                                const changed = modifiedRegisters.has(name)
+                                return (
+                                    <div key={name} className={`reg-item ${changed ? 'reg-item-modified' : ''}`} data-register={name}>
+                                        <span className="reg-name">{name}</span>
+                                        <span className="reg-value" aria-label={`${name} ${formatHex(regs[name] ?? 0)}${changed ? ', modified during execution' : ''}`}>
+                                            {formatHex(regs[name] ?? 0)}
+                                        </span>
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    </section>
                     <h3>Flags</h3>
                     <div className="flag-grid">
                         {FLAG_NAMES.map((name) => (
@@ -266,7 +354,7 @@ export function Cpu8086Panel(): JSX.Element {
                             const addr = (dump.offset + i).toString(16).toUpperCase().padStart(4, '0')
                             rows.push(`${addr}: ${chunk.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ')}`)
                         }
-                        return <pre className="counterexample memory-grid">{rows.join('\n')}</pre>
+                        return <div className="memory-scroll"><pre className="memory-grid">{rows.join('\n')}</pre></div>
                     })()}
                     {(() => {
                         const dump = result?.memory?.[1]
@@ -280,8 +368,8 @@ export function Cpu8086Panel(): JSX.Element {
                         return (
                             <>
                                 <h3>Stack window</h3>
-                                <pre className="counterexample memory-grid">{words.join('\n')}</pre>
-                                <p className="muted">SP = 0x{sp.toString(16).toUpperCase().padStart(4, '0')}</p>
+                                <div className="memory-scroll"><pre className="memory-grid">{words.join('\n')}</pre></div>
+                                <p className="muted">SP = {formatHex(sp)}</p>
                             </>
                         )
                     })()}
