@@ -1,4 +1,4 @@
-/** Explain panel: deterministic, evidence-grounded explanations. */
+/** Explain panel: deterministic explanations of session-captured engine evidence. */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ExplanationEvidence, ExplanationKind } from '../types'
@@ -12,12 +12,15 @@ interface ExplanationResult {
   evidence_origin?: string
 }
 
+type EvidenceOrigin = 'engine_result' | 'user_entered'
+
 const KINDS: ExplanationKind[] = [
   'cpu_trace',
   'verification',
   'fault_experiment',
   'cosim',
   'circuit_simulation',
+  'fsm_simulation',
   'circuit_truth_table',
 ]
 
@@ -25,157 +28,180 @@ interface ExplainPanelProps {
   autoEvidence: ExplanationEvidence | null
 }
 
+function explainError(body: unknown, status: number): string {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return `HTTP ${status}`
+  const detail = (body as Record<string, unknown>).detail
+  if (typeof detail === 'object' && detail !== null && !Array.isArray(detail)) {
+    const message = (detail as Record<string, unknown>).message
+    const code = (detail as Record<string, unknown>).code
+    if (typeof message === 'string') return message
+    if (typeof code === 'string') return code
+  }
+  return `HTTP ${status}`
+}
+
 export function ExplainPanel({ autoEvidence }: ExplainPanelProps): JSX.Element {
-  const [kind, setKind] = useState<ExplanationKind>('verification')
-  const [evidenceText, setEvidenceText] = useState('{}')
-  const [evidenceOrigin, setEvidenceOrigin] = useState<'engine_result' | 'user_entered'>('user_entered')
+  const [advancedKind, setAdvancedKind] = useState<ExplanationKind>('verification')
+  const [advancedEvidenceText, setAdvancedEvidenceText] = useState('{}')
   const [result, setResult] = useState<ExplanationResult | null>(null)
+  const [resultOrigin, setResultOrigin] = useState<EvidenceOrigin | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const requestVersion = useRef(0)
 
-  const loadCurrentEvidence = useCallback((): void => {
-    if (autoEvidence === null) return
+  useEffect(() => {
     requestVersion.current += 1
-    setKind(autoEvidence.kind)
-    setEvidenceText(JSON.stringify(autoEvidence.evidence, null, 2))
-    setEvidenceOrigin('engine_result')
     setResult(null)
+    setResultOrigin(null)
     setError(null)
     setBusy(false)
   }, [autoEvidence])
 
   const reset = useCallback((): void => {
     requestVersion.current += 1
-    setKind('verification')
-    setEvidenceText('{}')
-    setEvidenceOrigin('user_entered')
+    setAdvancedKind('verification')
+    setAdvancedEvidenceText('{}')
     setResult(null)
+    setResultOrigin(null)
     setError(null)
     setBusy(false)
   }, [])
 
-  useEffect(() => {
-    loadCurrentEvidence()
-  }, [loadCurrentEvidence])
-
-  const run = useCallback(async (): Promise<void> => {
+  const runExplanation = useCallback(async (
+    kind: ExplanationKind,
+    evidence: Record<string, unknown>,
+    origin: EvidenceOrigin,
+  ): Promise<void> => {
     const requestId = requestVersion.current + 1
     requestVersion.current = requestId
     setError(null)
     setResult(null)
+    setResultOrigin(null)
     setBusy(true)
     try {
-      const evidence = JSON.parse(evidenceText) as Record<string, unknown>
       const response = await fetch('/api/explain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ explanation_schema_version: 1, kind, evidence }),
       })
-      const body = await response.json()
+      const body = await response.json() as unknown
       if (!response.ok) {
-        if (requestId === requestVersion.current) setError(body.detail?.message ?? `HTTP ${response.status}`)
+        if (requestId === requestVersion.current) setError(explainError(body, response.status))
         return
       }
       if (requestId !== requestVersion.current) return
       setResult(body as ExplanationResult)
+      setResultOrigin(origin)
     } catch (cause) {
       if (requestId !== requestVersion.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       if (requestId === requestVersion.current) setBusy(false)
     }
-  }, [kind, evidenceText])
+  }, [])
+
+  const explainLatest = useCallback((): void => {
+    if (autoEvidence === null) {
+      setError('Run a simulation, verification, or fault experiment first so Explain has real engine evidence.')
+      return
+    }
+    void runExplanation(autoEvidence.kind, autoEvidence.evidence, 'engine_result')
+  }, [autoEvidence, runExplanation])
+
+  const explainAdvanced = useCallback((): void => {
+    try {
+      const evidence = JSON.parse(advancedEvidenceText) as Record<string, unknown>
+      void runExplanation(advancedKind, evidence, 'user_entered')
+    } catch (cause) {
+      setResult(null)
+      setResultOrigin(null)
+      setError(cause instanceof Error ? `Advanced JSON problem: ${cause.message}` : String(cause))
+    }
+  }, [advancedEvidenceText, advancedKind, runExplanation])
 
   return (
     <div className="explain-panel engineering-panel" aria-label="Explanation workspace">
       <section className="feature-guide" aria-labelledby="explain-guide-title">
         <h2 id="explain-guide-title">Explain — Understand Results</h2>
-        <p>
-          Turn a real engine result into a plain-language, deterministic explanation.
-          Use it after checking a property, simulating a circuit, or running a fault experiment.
-        </p>
-        <dl className="feature-guide-grid">
-          <div><dt>Why use it?</dt><dd>Connect a PASS, FAIL, or fault outcome to the evidence that produced it.</dd></div>
-          <div><dt>When?</dt><dd>After another tab has produced an engine result worth understanding or reporting.</dd></div>
-          <div><dt>Input</dt><dd>An engine result captured in this session, or clearly labelled JSON you enter yourself.</dd></div>
-          <div><dt>Result</dt><dd>Findings and suggestions grounded only in the submitted evidence.</dd></div>
-        </dl>
+        <p>Explain automatically uses the latest real result produced in this session. It does not invent evidence or treat typed data as engine output.</p>
         <ol className="guided-steps">
-          <li>Run Verify, FSM, Faults, or a circuit simulation.</li>
-          <li>Load the latest actual engine result.</li>
-          <li>Ask Explain to interpret the evidence.</li>
+          <li>Run Verify, Faults, or a supported simulation workflow.</li>
+          <li>Open Explain, or choose Explain this result beside a real result.</li>
+          <li>Read what happened, why it happened, and the engine-grounded next steps.</li>
         </ol>
-        <p className="term-note">
-          <strong title="Evidence is the recorded engine response used for this explanation.">Evidence ⓘ</strong>
-          : the recorded engine response. User-entered JSON is not promoted to engine output.
-        </p>
       </section>
 
-      <div className="explain-form guided-actions">
-        <button type="button" onClick={loadCurrentEvidence} disabled={autoEvidence === null}>
-          Load Example
-        </button>
-        <button type="button" onClick={reset}>Reset</button>
-      </div>
+      <section className="engineering-action" aria-labelledby="latest-evidence-title">
+        <h3 id="latest-evidence-title">Latest real engine evidence</h3>
+        {autoEvidence === null ? (
+          <p className="muted">No real engine result is available yet. Run a supported workflow first.</p>
+        ) : (
+          <>
+            <p className="muted">Ready to explain: <strong>{autoEvidence.label}</strong></p>
+            <p className="term-note"><strong title="This data came from a successful engine response in the current browser session.">Session-captured evidence ⓘ</strong> — it is kept separate from manually entered data.</p>
+            <button type="button" onClick={explainLatest} disabled={busy}>
+              {busy ? 'Explaining…' : 'Explain latest result'}
+            </button>
+          </>
+        )}
+      </section>
 
-      <section className="engineering-action" aria-labelledby="explain-action-title">
-        <h3 id="explain-action-title">1. Choose evidence to explain</h3>
-        <p className="muted" aria-live="polite">
-          {evidenceOrigin === 'engine_result' && autoEvidence !== null
-            ? `Loaded engine result from this session: ${autoEvidence.label}. Explain will analyze a JSON copy of that result.`
-            : autoEvidence !== null
-              ? `A real engine result is ready: ${autoEvidence.label}. Select Load Example to use it.`
-              : 'No engine result is available yet. Run an engineering workflow first, or enter clearly labelled JSON yourself.'}
-        </p>
-        <div className="explain-form">
-          <label className="field-label" htmlFor="explanation-kind">Evidence type</label>
-          <select
-            id="explanation-kind"
-            value={kind}
-            onChange={(e) => {
-              requestVersion.current += 1
-              setKind(e.target.value as ExplanationKind)
-              setEvidenceOrigin('user_entered')
-              setResult(null)
-              setError(null)
-              setBusy(false)
-            }}
-            aria-label="Explanation kind"
-          >
-            {KINDS.map((currentKind) => <option key={currentKind} value={currentKind}>{currentKind}</option>)}
-          </select>
-          <button type="button" onClick={() => void run()} disabled={busy}>
-            {busy ? 'Explaining…' : 'Explain result'}
-          </button>
-        </div>
-        <label className="field-label" htmlFor="explanation-evidence">Evidence JSON</label>
-        <textarea
-          id="explanation-evidence"
-          className="asm-editor"
-          value={evidenceText}
-          rows={8}
-          spellCheck={false}
-          onChange={(e) => {
+      <details className="advanced-details">
+        <summary>Advanced Details — JSON / debugging only</summary>
+        <p className="muted">Use this only to inspect or debug a payload. Data entered here is always labelled user-entered and is never presented as engine-generated evidence.</p>
+        <label className="field-label" htmlFor="advanced-explanation-kind">Evidence type</label>
+        <select
+          id="advanced-explanation-kind"
+          value={advancedKind}
+          onChange={(event) => {
             requestVersion.current += 1
-            setEvidenceText(e.target.value)
-            setEvidenceOrigin('user_entered')
+            setAdvancedKind(event.target.value as ExplanationKind)
             setResult(null)
+            setResultOrigin(null)
             setError(null)
             setBusy(false)
           }}
-          aria-label="Evidence JSON"
+          aria-label="Advanced explanation kind"
+        >
+          {KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+        </select>
+        <label className="field-label" htmlFor="advanced-explanation-evidence">Evidence JSON</label>
+        <textarea
+          id="advanced-explanation-evidence"
+          className="asm-editor"
+          value={advancedEvidenceText}
+          rows={8}
+          spellCheck={false}
+          onChange={(event) => {
+            requestVersion.current += 1
+            setAdvancedEvidenceText(event.target.value)
+            setResult(null)
+            setResultOrigin(null)
+            setError(null)
+            setBusy(false)
+          }}
+          aria-label="Advanced evidence JSON"
         />
-      </section>
+        <button type="button" onClick={explainAdvanced} disabled={busy}>{busy ? 'Explaining…' : 'Explain advanced JSON'}</button>
+      </details>
+
+      <div className="explain-form guided-actions">
+        <button type="button" onClick={reset}>Reset</button>
+      </div>
 
       <section className="workflow-status" aria-live="polite" aria-label="Explanation status" aria-busy={busy}>
-        {busy && <p role="status">Reading the submitted evidence with the deterministic explanation engine…</p>}
-        {!busy && result === null && error === null && <p>No explanation yet. Load a real engine result, then explain it.</p>}
+        {busy && <p role="status">Reading the selected evidence with the deterministic explanation engine…</p>}
+        {!busy && result === null && error === null && <p>No explanation yet. Use the latest real engine result when one is available.</p>}
         {error !== null && <p className="banner-error" role="alert">Explanation error: {error}</p>}
       </section>
 
       {result !== null && (
         <div className="explain-result" aria-live="polite">
+          {resultOrigin === 'engine_result' ? (
+            <p className="muted">This explanation is based on session-captured engine evidence. The explanation endpoint still analyzes the submitted copy as client-supplied JSON.</p>
+          ) : (
+            <p className="banner-error">This explanation is based on manually entered JSON, not verified engine output.</p>
+          )}
           <p className="ok-text">{result.summary}</p>
           <ul className="issue-list">
             {result.findings.map((finding, index) => (
@@ -188,16 +214,13 @@ export function ExplainPanel({ autoEvidence }: ExplainPanelProps): JSX.Element {
           </ul>
           {result.suggestions.length > 0 && (
             <div>
-              <h3>Suggestions (unverified)</h3>
+              <h3>What you can do next</h3>
               <ul className="issue-list">{result.suggestions.map((suggestion, index) => (
                 <li key={index} className="issue issue-warning"><span>{suggestion.text}</span></li>
               ))}</ul>
             </div>
           )}
           <p className="muted">{result.disclaimer}</p>
-          {result.evidence_origin === 'client_supplied' && (
-            <p className="muted">The explanation API analyzes submitted JSON as client-supplied evidence; this UI separately identifies session-captured engine results above.</p>
-          )}
         </div>
       )}
     </div>

@@ -145,6 +145,9 @@ export function App(): JSX.Element {
     const doc = JSON.parse(docJson) as Parameters<typeof apiSimulate>[0]
     const inputs = JSON.parse(inputsJson) as Record<string, string>
     let cancelled = false
+    // A circuit edit invalidates previous circuit evidence immediately. A
+    // successful simulation below installs fresh engine-produced evidence.
+    setExplainEvidence(null)
     const hasStateComponents = (doc as { components?: { type?: string }[] }).components?.some(
       (c) => ['DFF', 'TFF', 'JKFF', 'SRFF', 'REGISTER', 'COUNTER'].includes(c.type ?? ''),
     )
@@ -325,7 +328,7 @@ export function App(): JSX.Element {
   }, [commit])
 
   const handleTruthTable = useCallback((): void => {
-    setShowTt(true); setTtError(null); setTt(null)
+    setShowTt(true); setTtError(null); setTt(null); setExplainEvidence(null)
     apiTruthTable(JSON.parse(docJson) as Parameters<typeof apiTruthTable>[0])
       .then((result) => {
         setTt(result)
@@ -349,6 +352,36 @@ export function App(): JSX.Element {
   const recordFaultEvidence = useCallback((result: Record<string, unknown>): void => {
     setExplainEvidence({ kind: 'fault_experiment', evidence: { ...result }, label: 'latest fault experiment' })
   }, [])
+
+  const recordFsmSimulationEvidence = useCallback((result: Record<string, unknown>): void => {
+    setExplainEvidence({ kind: 'fsm_simulation', evidence: { ...result }, label: 'latest FSM simulation' })
+  }, [])
+
+  const openVerificationExplain = useCallback((result: Record<string, unknown>): void => {
+    recordVerificationEvidence(result)
+    setTab('explain')
+  }, [recordVerificationEvidence])
+
+  const openFaultExplain = useCallback((result: Record<string, unknown>): void => {
+    recordFaultEvidence(result)
+    setTab('explain')
+  }, [recordFaultEvidence])
+
+  const openFsmSimulationExplain = useCallback((result: Record<string, unknown>): void => {
+    recordFsmSimulationEvidence(result)
+    setTab('explain')
+  }, [recordFsmSimulationEvidence])
+
+  const openCircuitSimulationExplain = useCallback((): void => {
+    if (sim !== null) {
+      setExplainEvidence({
+        kind: 'circuit_simulation',
+        evidence: { ...sim },
+        label: `circuit simulation ${sim.input_hash.slice(0, 12)}…`,
+      })
+    }
+    setTab('explain')
+  }, [sim])
 
   const handleLoadHalfAdderExample = useCallback((): void => {
     commit(halfAdderExample())
@@ -514,7 +547,7 @@ export function App(): JSX.Element {
       {tab === 'circuit' && (
         <>
           <TracePanel trace={sim?.trace ?? []} eventCount={sim?.event_count ?? 0}
-            scope={sim?.scope ?? ''} hash={sim?.input_hash ?? ''} />
+            scope={sim?.scope ?? ''} hash={sim?.input_hash ?? ''} onOpenExplain={openCircuitSimulationExplain} />
           <WaveformPanel result={seqResult} />
         </>
       )}
@@ -523,17 +556,17 @@ export function App(): JSX.Element {
       {tab === 'verify' && (
         <VerifyPanel circuitDoc={docJson}
           outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')}
-          inputSignals={present.components.filter(c => c.type === 'INPUT').map(c => c.ioName ?? '')}
           onVerification={recordVerificationEvidence}
           onLoadHalfAdder={handleLoadHalfAdderExample}
-          onReplayCounterexample={handleReplayVerificationCounterexample} />
+          onReplayCounterexample={handleReplayVerificationCounterexample}
+          onOpenExplain={openVerificationExplain} />
       )}
       {tab === 'explain' && (
         <ExplainPanel autoEvidence={explainEvidence} />
       )}
 
-      {tab === 'fsm' && <FsmLab onVerification={recordVerificationEvidence} />}
-      {tab === 'faults' && <FaultLab circuitDoc={docJson} outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')} onExperiment={recordFaultEvidence} onLoadHalfAdder={handleLoadHalfAdderExample} />}
+      {tab === 'fsm' && <FsmLab onVerification={recordVerificationEvidence} onSimulation={recordFsmSimulationEvidence} onOpenExplain={openVerificationExplain} onOpenSimulationExplain={openFsmSimulationExplain} />}
+      {tab === 'faults' && <FaultLab circuitDoc={docJson} outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')} onExperiment={recordFaultEvidence} onLoadHalfAdder={handleLoadHalfAdderExample} onOpenExplain={openFaultExplain} />}
       {tab === 'visuals' && <Visualizer sim={sim} seqResult={seqResult} tt={tt} health={health} />}
 
       <SparkyMascot currentTab={tab as WorkspaceTabName} onNavigate={(t) => setTab(t as WorkspaceTab)} />

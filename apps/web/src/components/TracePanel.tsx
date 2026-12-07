@@ -7,6 +7,7 @@ interface TracePanelProps {
   eventCount: number
   scope: string
   hash: string
+  onOpenExplain: () => void
 }
 
 export function TracePanel({
@@ -14,6 +15,7 @@ export function TracePanel({
   eventCount,
   scope,
   hash,
+  onOpenExplain,
 }: TracePanelProps): JSX.Element {
   return (
     <section className="trace-panel" aria-label="Simulation trace">
@@ -62,6 +64,11 @@ export function TracePanel({
         </table>
       )}
       <p className="muted">{eventCount} event(s) · same design + inputs ⇒ byte-identical result</p>
+      {hash !== '' && (
+        <button type="button" className="explain-action" onClick={onOpenExplain}>
+          Explain this simulation
+        </button>
+      )}
     </section>
   )
 }

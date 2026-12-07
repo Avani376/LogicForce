@@ -116,6 +116,7 @@ export type ExplanationKind =
   | 'fault_experiment'
   | 'cosim'
   | 'circuit_simulation'
+  | 'fsm_simulation'
   | 'circuit_truth_table'
 
 export interface ExplanationEvidence {

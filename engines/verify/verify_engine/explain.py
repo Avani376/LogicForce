@@ -19,6 +19,7 @@ EXPLANATION_KINDS = (
     "fault_experiment",
     "cosim",
     "circuit_simulation",
+    "fsm_simulation",
     "circuit_truth_table",
 )
 DISCLAIMER = (
@@ -490,6 +491,73 @@ def _explain_circuit_simulation(
     return summary, tuple(findings), tuple(suggestions)
 
 
+def _explain_fsm_simulation(
+    evidence: Mapping[str, object],
+) -> tuple[str, tuple[Finding, ...], tuple[Suggestion, ...]]:
+    """Explain a real FSM simulation trace without claiming verification."""
+    cycles_raw = evidence.get("cycles", [])
+    cycles = list(cycles_raw) if isinstance(cycles_raw, list) else []
+    final_state = str(evidence.get("final_state", "unknown"))
+    scope = str(evidence.get("scope", "unknown"))
+    unmatched_raw = evidence.get("unmatched_count", 0)
+    unmatched_count = unmatched_raw if isinstance(unmatched_raw, int) and not isinstance(unmatched_raw, bool) else 0
+    summary = (
+        f"FSM simulation: {len(cycles)} cycle(s), final state={final_state}, "
+        f"unmatched transition(s)={unmatched_count}, scope={scope}"
+    )
+    findings: list[Finding] = [
+        _finding("final_state", f"The machine finished in state {final_state}", "result", state=final_state)
+    ]
+    suggestions: list[Suggestion] = []
+    first_unmatched: Mapping[str, object] | None = None
+    last_cycle: Mapping[str, object] | None = None
+    for row in cycles:
+        if not isinstance(row, Mapping):
+            continue
+        last_cycle = row
+        if row.get("matched") is False and first_unmatched is None:
+            first_unmatched = row
+    if first_unmatched is not None:
+        cycle = first_unmatched.get("cycle", "?")
+        state = first_unmatched.get("state", "?")
+        inputs = first_unmatched.get("inputs", {})
+        findings.append(
+            _finding(
+                "unmatched_transition",
+                f"Cycle {cycle} had no matching transition from state {state} for inputs {inputs}",
+                "trace",
+                cycle=cycle,
+            )
+        )
+        suggestions.append(
+            Suggestion(
+                text="Add a transition covering the reported state and input values, then simulate again",
+                kind="debugging_hint",
+            )
+        )
+    if last_cycle is not None:
+        outputs = last_cycle.get("outputs", {})
+        if isinstance(outputs, Mapping) and outputs:
+            ordered_outputs = sorted(outputs.items(), key=lambda item: str(item[0]))
+            output_text = ", ".join(f"{name}={value}" for name, value in ordered_outputs)
+            findings.append(
+                _finding(
+                    "final_outputs",
+                    f"Final simulated outputs: {output_text}",
+                    "trace",
+                    cycle=last_cycle.get("cycle", "?"),
+                )
+            )
+    if not cycles:
+        suggestions.append(
+            Suggestion(
+                text="Provide one or more input cycles to observe an FSM transition trace",
+                kind="debugging_hint",
+            )
+        )
+    return summary, tuple(findings), tuple(suggestions)
+
+
 def _json_compact(obj: object) -> str:
     import json
 
@@ -508,6 +576,8 @@ def explain(kind: str, evidence: Mapping[str, object], question: str | None = No
         summary, findings, suggestions = _explain_cosim(evidence)
     elif kind == "circuit_simulation":
         summary, findings, suggestions = _explain_circuit_simulation(evidence)
+    elif kind == "fsm_simulation":
+        summary, findings, suggestions = _explain_fsm_simulation(evidence)
     elif kind == "circuit_truth_table":
         summary, findings, suggestions = _explain_truth_table(evidence)
     else:
