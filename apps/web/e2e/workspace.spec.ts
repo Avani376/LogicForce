@@ -148,11 +148,67 @@ test('inputs and outputs drag without stealing toggle, pin, or undo interactions
   })
 })
 
-test('8086 runs the supplied program to HLT', async ({ page }) => {
+test('8086 reports real execution results and clears stale output after source changes', async ({ page }) => {
+  await openWorkspaceTab(page, '8086 CPU')
+  const result = page.getByLabel('Execution result')
+
+  await expect(result).toContainText('No program has been executed.')
+  await page.getByRole('button', { name: /Run$/ }).click()
+  await expect(result).toContainText('AX = 15')
+  await expect(result).toContainText('HEX = 0x000F')
+  await expect(result).toContainText('BX = 6')
+  await expect(result).toContainText('CX = 0')
+  await expect(result).toContainText('DX = 0')
+  await expect(result).toContainText('Halted successfully (HLT)')
+  await expect(result).toContainText('Instructions')
+  await expect(result).toContainText('19')
+  await expect(page.locator('[data-register="AX"]')).toHaveClass(/reg-item-modified/)
+  await expect(page.locator('[data-register="CS"]')).toBeVisible()
+
+  await page.getByLabel('8086 assembly source code').fill('MOV AX, 11\nHLT')
+  await expect(result).toContainText('Source changed')
+  await expect(result).not.toContainText('AX = 15')
+})
+
+test('8086 distinguishes breakpoint, step-limit, and assembly-error feedback', async ({ page }) => {
+  await openWorkspaceTab(page, '8086 CPU')
+  const source = page.getByLabel('8086 assembly source code')
+  const result = page.getByLabel('Execution result')
+  const run = page.getByRole('button', { name: /Run$/ })
+
+  await source.fill('MOV AX, 1\nMOV BX, 2\nHLT')
+  await page.getByLabel('Breakpoint instruction indices (hex or decimal)').fill('1')
+  await run.click()
+  await expect(result).toContainText('Paused at breakpoint')
+
+  await source.fill('loop:\nJMP loop')
+  await page.getByLabel('Breakpoint instruction indices (hex or decimal)').fill('')
+  await page.getByLabel('Maximum execution steps').fill('3')
+  await run.click()
+  await expect(result).toContainText('Step limit reached')
+
+  await source.fill('FLY AX, 1')
+  await run.click()
+  await expect(page.getByRole('alert')).toContainText('Execution error:')
+  await expect(result).toContainText('Execution failed')
+})
+
+test('8086 state stacks and scrolls within its own narrow layout', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 900 })
   await openWorkspaceTab(page, '8086 CPU')
   await page.getByRole('button', { name: /Run$/ }).click()
   await expect(page.locator('.trace-table')).toBeVisible()
-  await expect(page.locator('body')).toContainText('HLT')
+
+  const [editor, state] = await Promise.all([
+    page.locator('.cpu8086-editor').boundingBox(),
+    page.locator('.cpu8086-state').boundingBox(),
+  ])
+  expect(editor).not.toBeNull()
+  expect(state).not.toBeNull()
+  expect(state!.y).toBeGreaterThan(editor!.y)
+  await expect.poll(() => page.locator('.cpu8086-panel').evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
+  await expect(page.locator('.memory-scroll').first()).toHaveCSS('overflow-y', 'auto')
+  await expect(page.locator('.trace-scroll')).toHaveCSS('overflow-y', 'auto')
 })
 
 test('Verify shows PASS then a FAIL counterexample and shares verified evidence with Explain', async ({ page }) => {

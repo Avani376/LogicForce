@@ -36,6 +36,7 @@ def test_run_endpoint_hlt_and_registers() -> None:
     assert body["stop_reason"] == "hlt"
     assert body["registers"]["AX"] == 15
     assert body["registers"]["CX"] == 0
+    assert body["executed_instructions"] == 19
     assert body["engine_version"] == "0.6.0"
 
 
@@ -44,6 +45,7 @@ def test_run_endpoint_bounded_loop_reports_max_steps() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["stop_reason"] == "max_steps"
+    assert body["executed_instructions"] == 25
     assert len(body["trace"]) == 25
 
 

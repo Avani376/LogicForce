@@ -89,6 +89,7 @@ def run_endpoint(request: RunRequest) -> dict[str, Any]:
     return {
         "engine_version": CPU8086_ENGINE_VERSION,
         "stop_reason": stop_reason,
+        "executed_instructions": sum(record.kind == "instruction" for record in trace),
         "registers": machine.registers.snapshot(),
         "flags": dict(machine.registers.flags),
         "memory": [
