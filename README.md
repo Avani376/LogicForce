@@ -56,6 +56,10 @@ non-fail-fast validation (typed error codes — not just the first error), and a
 topological simulator that records every value change in emission order. The truth
 table is exhaustive up to 12 inputs.
 
+<div align="center">
+  <img src="docs/assets/screenshots/circuit.png" alt="LogicForge Circuit Studio showing a simulated half-adder: two primary inputs drive XOR and AND gates, with sum and carry outputs, validation, and an engine trace." width="100%"/>
+</div>
+
 ### Verify — proofs, not vibes
 
 Write boolean invariants (`!(north_green & east_green)`) and check them over the full
