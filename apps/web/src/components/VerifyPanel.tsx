@@ -158,7 +158,10 @@ export function VerifyPanel({
           <li>Check that sum and carry are never both 1.</li>
           <li>Use a counterexample to reproduce a failed property in the Circuit tab.</li>
         </ol>
-        <p className="term-note"><strong>Invariant:</strong> a rule that should remain true for every case the engine checks.</p>
+        <p className="term-note">
+          <strong title="An invariant is a rule that must remain true for every case the engine checks.">Invariant ⓘ</strong>
+          : a rule that should remain true for every case the engine checks.
+        </p>
       </section>
 
       <div className="verify-form guided-actions">

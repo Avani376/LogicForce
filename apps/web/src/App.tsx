@@ -60,10 +60,10 @@ type WorkspaceTab = 'circuit' | '8086' | 'verify' | 'fsm' | 'faults' | 'explain'
 const TAB_LABELS: Record<WorkspaceTab, string> = {
   circuit: 'Circuit',
   '8086': '8086 CPU',
-  verify: 'Verify — Check Correctness',
-  fsm: 'FSM — State Machines',
-  faults: 'Faults — Test Faults',
-  explain: 'Explain — Understand Results',
+  verify: 'Verify',
+  fsm: 'FSM',
+  faults: 'Faults',
+  explain: 'Explain',
   visuals: 'Visuals',
 }
 
