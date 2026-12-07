@@ -57,6 +57,16 @@ const COMPONENT_PLACEMENT_ANCHORS = {
 
 type WorkspaceTab = 'circuit' | '8086' | 'verify' | 'fsm' | 'faults' | 'explain' | 'visuals'
 
+const TAB_LABELS: Record<WorkspaceTab, string> = {
+  circuit: 'Circuit',
+  '8086': '8086 CPU',
+  verify: 'Verify — Check Correctness',
+  fsm: 'FSM — State Machines',
+  faults: 'Faults — Test Faults',
+  explain: 'Explain — Understand Results',
+  visuals: 'Visuals',
+}
+
 interface History {
   past: EditorState[]
   future: EditorState[]
@@ -340,6 +350,25 @@ export function App(): JSX.Element {
     setExplainEvidence({ kind: 'fault_experiment', evidence: { ...result }, label: 'latest fault experiment' })
   }, [])
 
+  const handleLoadHalfAdderExample = useCallback((): void => {
+    commit(halfAdderExample())
+    setPendingPin(null)
+    setSelectedId(null)
+    setStatusMsg('Loaded the half-adder example')
+  }, [commit])
+
+  const handleReplayVerificationCounterexample = useCallback((inputs: Record<string, '0' | '1' | 'X'>): void => {
+    const nextInputs = { ...present.inputValues }
+    for (const [name, value] of Object.entries(inputs)) {
+      if (name in nextInputs) nextInputs[name] = value
+    }
+    commit({ ...present, inputValues: nextInputs })
+    setPendingPin(null)
+    setSelectedId(null)
+    setStatusMsg('Replaying engine counterexample inputs in Circuit')
+    setTab('circuit')
+  }, [present, commit])
+
   const handleClear = useCallback((): void => {
     commit({ name: 'untitled', components: [], nets: [], inputValues: {}, nextAutoId: 1 })
     setStatusMsg('Cleared canvas')
@@ -386,7 +415,7 @@ export function App(): JSX.Element {
             className={`tab-btn ${tab === t ? 'tab-active' : ''}`}
             onClick={() => { playWhoosh(); setTab(t) }}
             onMouseEnter={() => playHover()}>
-            {t === 'circuit' ? 'Circuit' : t === '8086' ? '8086 CPU' : t === 'verify' ? 'Verify' : t === 'fsm' ? 'FSM' : t === 'faults' ? 'Faults' : t === 'explain' ? 'Explain' : 'Visuals'}
+            {TAB_LABELS[t]}
           </button>
         ))}
       </nav>
@@ -424,7 +453,7 @@ export function App(): JSX.Element {
           }} />
         </label>
         <button type="button" onClick={handleTruthTable}>Truth table</button>
-        <button type="button" onClick={() => commit(halfAdderExample())}>Example</button>
+        <button type="button" onClick={handleLoadHalfAdderExample}>Example</button>
         <button type="button" onClick={handleClear}>Clear</button>
       </div>
 
@@ -495,14 +524,16 @@ export function App(): JSX.Element {
         <VerifyPanel circuitDoc={docJson}
           outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')}
           inputSignals={present.components.filter(c => c.type === 'INPUT').map(c => c.ioName ?? '')}
-          onVerification={recordVerificationEvidence} />
+          onVerification={recordVerificationEvidence}
+          onLoadHalfAdder={handleLoadHalfAdderExample}
+          onReplayCounterexample={handleReplayVerificationCounterexample} />
       )}
       {tab === 'explain' && (
         <ExplainPanel autoEvidence={explainEvidence} />
       )}
 
       {tab === 'fsm' && <FsmLab onVerification={recordVerificationEvidence} />}
-      {tab === 'faults' && <FaultLab circuitDoc={docJson} outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')} onExperiment={recordFaultEvidence} />}
+      {tab === 'faults' && <FaultLab circuitDoc={docJson} outputSignals={present.components.filter(c => c.type === 'OUTPUT').map(c => c.ioName ?? '')} onExperiment={recordFaultEvidence} onLoadHalfAdder={handleLoadHalfAdderExample} />}
       {tab === 'visuals' && <Visualizer sim={sim} seqResult={seqResult} tt={tt} health={health} />}
 
       <SparkyMascot currentTab={tab as WorkspaceTabName} onNavigate={(t) => setTab(t as WorkspaceTab)} />

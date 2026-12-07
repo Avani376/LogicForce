@@ -4,10 +4,11 @@
  * this panel renders. The graph is laid out from the FSM document itself.
  */
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 interface FsmDoc {
   fsm_schema_version: number
+  name?: string
   inputs: string[]
   outputs: string[]
   states: string[]
@@ -37,21 +38,33 @@ interface FsmLabProps {
 
 const EXAMPLE_FSM: FsmDoc = {
   fsm_schema_version: 1,
-  inputs: ['x'],
-  outputs: ['z'],
-  states: ['A', 'B', 'C'],
-  initial: 'A',
+  name: 'traffic_light',
+  inputs: ['ped_button'],
+  outputs: ['north_green', 'east_green'],
+  states: ['north_green', 'north_yellow', 'east_green', 'east_yellow'],
+  initial: 'north_green',
   transitions: [
-    { from: 'A', when: { x: '1' }, to: 'B', outputs: { z: '0' } },
-    { from: 'A', when: { x: '0' }, to: 'A', outputs: { z: '0' } },
-    { from: 'B', when: { x: '1' }, to: 'C', outputs: { z: '0' } },
-    { from: 'B', when: { x: '0' }, to: 'B', outputs: { z: '0' } },
-    { from: 'C', when: { x: '1' }, to: 'A', outputs: { z: '1' } },
-    { from: 'C', when: { x: '0' }, to: 'C', outputs: { z: '1' } },
+    { from: 'north_green', when: { ped_button: '0' }, to: 'north_green', outputs: { north_green: '1', east_green: '0' } },
+    { from: 'north_green', when: { ped_button: '1' }, to: 'north_yellow', outputs: { north_green: '0', east_green: '0' } },
+    { from: 'north_yellow', when: {}, to: 'east_green', outputs: { north_green: '0', east_green: '1' } },
+    { from: 'east_green', when: { ped_button: '0' }, to: 'east_green', outputs: { north_green: '0', east_green: '1' } },
+    { from: 'east_green', when: { ped_button: '1' }, to: 'east_yellow', outputs: { north_green: '0', east_green: '0' } },
+    { from: 'east_yellow', when: {}, to: 'north_green', outputs: { north_green: '1', east_green: '0' } },
   ],
 }
 
-const EXAMPLE_SEQUENCE = [{ x: '1' }, { x: '1' }, { x: '1' }]
+const EXAMPLE_SEQUENCE = [
+  { ped_button: '0' },
+  { ped_button: '1' },
+  { ped_button: '0' },
+  { ped_button: '0' },
+  { ped_button: '0' },
+  { ped_button: '1' },
+  { ped_button: '0' },
+  { ped_button: '0' },
+]
+
+const EXAMPLE_INVARIANT = '!(north_green & east_green)'
 
 function whenLabel(when: Record<string, string>): string {
   return Object.entries(when).map(([k, v]) => `${k}=${v}`).join(' ')
@@ -109,44 +122,76 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
   const [sequenceText, setSequenceText] = useState(JSON.stringify(EXAMPLE_SEQUENCE))
   const [cycles, setCycles] = useState<FsmCycle[] | null>(null)
   const [finalState, setFinalState] = useState<string | null>(null)
+  const [simulationScope, setSimulationScope] = useState<string | null>(null)
   const [simTransitionIndexes, setSimTransitionIndexes] = useState<Set<number> | null>(null)
   const [reachable, setReachable] = useState<string[] | null>(null)
-  const [invariantText, setInvariantText] = useState('z')
+  const [reachableScope, setReachableScope] = useState<string | null>(null)
+  const [invariantText, setInvariantText] = useState(EXAMPLE_INVARIANT)
   const [verifyResult, setVerifyResult] = useState<FsmVerificationResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [simulating, setSimulating] = useState(false)
+  const [checkingReachability, setCheckingReachability] = useState(false)
+  const [verifying, setVerifying] = useState(false)
+  const requestVersion = useRef(0)
 
   const parsed = useMemo(() => parseFsmDocument(fsmText), [fsmText])
 
   const clearSimulation = useCallback((): void => {
     setCycles(null)
     setFinalState(null)
+    setSimulationScope(null)
     setSimTransitionIndexes(null)
   }, [])
 
-  const handleFsmChange = useCallback((text: string): void => {
-    setFsmText(text)
+  const nextRequest = useCallback((): number => {
+    requestVersion.current += 1
+    setSimulating(false)
+    setCheckingReachability(false)
+    setVerifying(false)
+    return requestVersion.current
+  }, [])
+
+  const clearResults = useCallback((): void => {
+    nextRequest()
     clearSimulation()
     setReachable(null)
+    setReachableScope(null)
     setVerifyResult(null)
     setError(null)
-  }, [clearSimulation])
+  }, [clearSimulation, nextRequest])
+
+  const loadExample = useCallback((): void => {
+    setFsmText(JSON.stringify(EXAMPLE_FSM, null, 2))
+    setSequenceText(JSON.stringify(EXAMPLE_SEQUENCE, null, 2))
+    setInvariantText(EXAMPLE_INVARIANT)
+    clearResults()
+  }, [clearResults])
+
+  const handleFsmChange = useCallback((text: string): void => {
+    setFsmText(text)
+    clearResults()
+  }, [clearResults])
 
   const handleSequenceChange = useCallback((text: string): void => {
+    nextRequest()
     setSequenceText(text)
     clearSimulation()
     setError(null)
-  }, [clearSimulation])
+  }, [clearSimulation, nextRequest])
 
   const handleInvariantChange = useCallback((text: string): void => {
+    nextRequest()
     setInvariantText(text)
     setVerifyResult(null)
     setError(null)
-  }, [])
+  }, [nextRequest])
 
   const simulate = useCallback(async (sequenceOverride?: Record<string, string>[]): Promise<void> => {
     if (parsed.fsm === null) return
+    const requestId = nextRequest()
     setError(null)
     clearSimulation()
+    setSimulating(true)
     try {
       const sequence =
         sequenceOverride ?? (JSON.parse(sequenceText) as Record<string, string>[])
@@ -157,24 +202,34 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
       })
       const body = await response.json()
       if (!response.ok) {
-        setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        if (requestId === requestVersion.current) {
+          setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        }
         return
       }
+      if (requestId !== requestVersion.current) return
       const nextCycles = body.cycles as FsmCycle[]
       setCycles(nextCycles)
       setFinalState(body.final_state as string)
+      setSimulationScope(typeof body.scope === 'string' ? body.scope : null)
       setSimTransitionIndexes(new Set(
         nextCycles.flatMap((cycle) => cycle.transition_index === null ? [] : [cycle.transition_index]),
       ))
     } catch (cause) {
+      if (requestId !== requestVersion.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (requestId === requestVersion.current) setSimulating(false)
     }
-  }, [parsed.fsm, sequenceText, clearSimulation])
+  }, [parsed.fsm, sequenceText, clearSimulation, nextRequest])
 
   const computeReachable = useCallback(async (): Promise<void> => {
     if (parsed.fsm === null) return
+    const requestId = nextRequest()
     setError(null)
     setReachable(null)
+    setReachableScope(null)
+    setCheckingReachability(true)
     try {
       const response = await fetch('/api/fsm/reachable', {
         method: 'POST',
@@ -183,19 +238,28 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
       })
       const body = await response.json()
       if (!response.ok) {
-        setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        if (requestId === requestVersion.current) {
+          setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        }
         return
       }
+      if (requestId !== requestVersion.current) return
       setReachable(body.reachable_states as string[])
+      setReachableScope(typeof body.scope === 'string' ? body.scope : null)
     } catch (cause) {
+      if (requestId !== requestVersion.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (requestId === requestVersion.current) setCheckingReachability(false)
     }
-  }, [parsed.fsm])
+  }, [parsed.fsm, nextRequest])
 
   const verifyInvariant = useCallback(async (): Promise<void> => {
     if (parsed.fsm === null) return
+    const requestId = nextRequest()
     setError(null)
     setVerifyResult(null)
+    setVerifying(true)
     try {
       const response = await fetch('/api/verify', {
         method: 'POST',
@@ -214,16 +278,22 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
       })
       const body = await response.json()
       if (!response.ok) {
-        setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        if (requestId === requestVersion.current) {
+          setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        }
         return
       }
       const nextResult = body as FsmVerificationResult
+      if (requestId !== requestVersion.current) return
       setVerifyResult(nextResult)
       onVerification(nextResult)
     } catch (cause) {
+      if (requestId !== requestVersion.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (requestId === requestVersion.current) setVerifying(false)
     }
-  }, [parsed.fsm, invariantText, onVerification])
+  }, [parsed.fsm, invariantText, onVerification, nextRequest])
 
   const graph = useMemo(() => {
     if (parsed.fsm === null) return null
@@ -300,13 +370,40 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
 
   return (
     <div className="workspace" aria-label="FSM lab">
-      <section className="panel" aria-label="FSM editor">
-        <h2>FSM definition</h2>
-        <p className="muted">
-          Edit the JSON or use the example, then simulate an input sequence or compute
-          the reachable states. The engines validate everything — this panel only draws.
+      <section className="feature-guide engineering-guide-wide" aria-labelledby="fsm-guide-title">
+        <h2 id="fsm-guide-title">FSM — State Machines</h2>
+        <p>
+          Model a system that changes state in response to inputs, then inspect the paths
+          the deterministic engine can take. It is useful for controllers, protocols, and
+          any design whose output depends on history.
         </p>
+        <dl className="feature-guide-grid">
+          <div><dt>Why use it?</dt><dd>See a state machine&apos;s paths before a missing transition becomes a bug.</dd></div>
+          <div><dt>When?</dt><dd>When behavior depends on the current mode, phase, or previous event.</dd></div>
+          <div><dt>Input</dt><dd>FSM JSON, an input sequence, and optionally an output invariant.</dd></div>
+          <div><dt>Result</dt><dd>A simulated trace, reachable states, or a checked invariant with a replayable counterexample.</dd></div>
+        </dl>
+        <ol className="guided-steps">
+          <li>Load the traffic-light example.</li>
+          <li>Simulate the pedestrian-button sequence and inspect the graph.</li>
+          <li>Check reachability and verify that both directions are never green together.</li>
+        </ol>
+        <p className="term-note"><strong>Reachability:</strong> the states the machine can ever enter. <strong>Counterexample:</strong> the input sequence that demonstrates a failed invariant.</p>
+      </section>
+
+      <section className="panel" aria-label="FSM editor">
+        <h2>1. Define or load a state machine</h2>
+        <p className="muted">
+          Start with the traffic-light exercise, then edit the JSON when you are ready.
+          The engine validates the model before it simulates, checks reachability, or verifies a property.
+        </p>
+        <div className="verify-form guided-actions">
+          <button type="button" onClick={loadExample}>Load Example</button>
+          <button type="button" onClick={loadExample}>Reset</button>
+        </div>
+        <label className="field-label" htmlFor="fsm-document">FSM JSON</label>
         <textarea
+          id="fsm-document"
           className="asm-editor"
           rows={12}
           value={fsmText}
@@ -314,37 +411,51 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
           spellCheck={false}
           aria-label="FSM JSON"
         />
+        <label className="field-label" htmlFor="fsm-sequence">2. Provide input steps</label>
         <div className="verify-form">
           <input
+            id="fsm-sequence"
             className="verify-input"
             value={sequenceText}
             onChange={(e) => handleSequenceChange(e.target.value)}
             aria-label="Input sequence JSON"
-            placeholder='input sequence, e.g. [{"x":"1"},{"x":"1"}]'
+            placeholder='e.g. [{"ped_button":"0"},{"ped_button":"1"}]'
           />
-          <button type="button" onClick={() => void simulate()} disabled={parsed.fsm === null}>
-            Simulate
+          <button type="button" onClick={() => void simulate()} disabled={parsed.fsm === null || simulating}>
+            {simulating ? 'Simulating…' : 'Simulate'}
           </button>
-          <button type="button" onClick={() => void computeReachable()} disabled={parsed.fsm === null}>
-            Reachable states
+          <button type="button" onClick={() => void computeReachable()} disabled={parsed.fsm === null || checkingReachability}>
+            {checkingReachability ? 'Checking reachability…' : 'Reachable states'}
           </button>
+        </div>
+        <label className="field-label" htmlFor="fsm-invariant">3. Check an output invariant</label>
+        <div className="verify-form">
           <input
+            id="fsm-invariant"
             className="verify-input"
             value={invariantText}
             onChange={(e) => handleInvariantChange(e.target.value)}
             aria-label="FSM invariant expression over outputs"
-            placeholder="invariant over outputs, e.g. z"
+            placeholder="e.g. !(north_green & east_green)"
           />
-          <button type="button" onClick={() => void verifyInvariant()} disabled={parsed.fsm === null || invariantText.trim() === ''}>
-            Verify
+          <button type="button" onClick={() => void verifyInvariant()} disabled={parsed.fsm === null || invariantText.trim() === '' || verifying}>
+            {verifying ? 'Checking…' : 'Check invariant'}
           </button>
         </div>
-        {parsed.problem !== null && <p className="banner-error">JSON problem: {parsed.problem}</p>}
-        {error !== null && <p className="banner-error">{error}</p>}
+        <p className="term-note"><strong>Invariant:</strong> an output rule that should hold for every reachable firing.</p>
+        {parsed.problem !== null && <p className="banner-error" role="alert">JSON problem: {parsed.problem}</p>}
+        {error !== null && <p className="banner-error" role="alert">FSM error: {error}</p>}
+        <section className="workflow-status" aria-live="polite" aria-label="FSM status">
+          {simulating && <p role="status">Simulating the supplied input sequence with the FSM engine…</p>}
+          {!simulating && cycles === null && <p>No simulation yet. Load the example, then simulate its input sequence.</p>}
+          {checkingReachability && <p role="status">Checking every state the engine can reach…</p>}
+          {verifying && <p role="status">Checking the invariant over reachable firings…</p>}
+        </section>
         {cycles !== null && (
           <div className="counterexample">
             <p>
               <strong>{cycles.length} cycles</strong> · final state <strong>{finalState}</strong>
+              {simulationScope !== null && <> · {simulationScope}</>}
             </p>
             <table className="trace-table">
               <thead>
@@ -366,12 +477,18 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
           <p className="muted">
             Reachable from <strong>{parsed.fsm?.initial}</strong>: {reachable.join(', ')} —
             unreachable states are dimmed in the graph.
+            {reachableScope !== null && <> Scope: {reachableScope}.</>}
           </p>
         )}
         {verifyResult !== null && (
-          <div className={`verify-result ${verifyResult.verdict === 'PASS' ? 'panel-ok' : 'panel-error'}`}>
+          <div className={`verify-result ${verifyResult.verdict === 'PASS' ? 'panel-ok' : 'panel-error'}`} aria-live="polite">
+            <p className="result-summary">
+              <span className={`verdict-chip verdict-${verifyResult.verdict}`}>{verifyResult.verdict}</span>
+              {verifyResult.verdict === 'PASS'
+                ? ' The invariant held across the reported reachable scope.'
+                : ' The engine found a sequence that violates the invariant.'}
+            </p>
             <span className="scope-chip">{verifyResult.scope}</span>
-            <span className={`verdict-chip verdict-${verifyResult.verdict}`}>{verifyResult.verdict}</span>
             <span className="muted">{verifyResult.explored_cases} case(s) explored</span>
             {verifyResult.counterexample !== null && (
               <div>
@@ -384,6 +501,7 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
                     <button
                       type="button"
                       className="sparky-cta"
+                      aria-label="Replay FSM verification counterexample"
                       onClick={() => {
                         handleSequenceChange(JSON.stringify(sequence))
                         void simulate(sequence as Record<string, string>[])

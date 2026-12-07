@@ -4,15 +4,16 @@
  * The engines decide detection and repair validity; this panel reports.
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 type ExperimentStatus = 'DETECTED' | 'ESCAPED' | 'FAILED'
 
 interface ExperimentCheck {
-  property_id: string
+  id: string
   nominal_verdict: string
   faulty_verdict: string
   detected: boolean
+  counterexample?: Record<string, unknown> | null
 }
 
 export interface ExperimentResult extends Record<string, unknown> {
@@ -40,61 +41,76 @@ interface BatchReport {
 }
 
 interface RepairCandidate {
-  id: string
+  patch: Record<string, unknown>
   valid: boolean
-  description?: string
+  verdicts: Record<string, string>[]
+  note: string | null
 }
 
 interface RepairResult {
   re_verified: boolean
   candidates: RepairCandidate[]
   repaired_model: Record<string, unknown> | null
+  candidates_considered?: number
+  cap?: number
 }
 
 interface FaultLabProps {
   circuitDoc: string
   outputSignals: string[]
   onExperiment: (result: ExperimentResult) => void
+  onLoadHalfAdder: () => void
 }
 
 const EXAMPLE_COMB_FAULT = {
   fault_schema_version: 1,
-  id: 'F-sa0',
+  id: 'F-sa-carry-a',
   operator: 'stuck_at',
   target: { component_id: '', pin: 'a' },
-  params: { value: '0' },
+  params: { value: '1' },
 }
+
+const HALF_ADDER_FAULT = {
+  ...EXAMPLE_COMB_FAULT,
+  target: { component_id: 'C4', pin: 'a' },
+}
+
+const HALF_ADDER_INVARIANT = '!(sum & carry_out)'
 
 const EXAMPLE_FSM_MODEL = {
   fsm_schema_version: 1,
-  inputs: ['x'],
-  outputs: ['a1', 'a2'],
-  states: ['s0', 's1'],
-  initial: 's0',
+  name: 'traffic_light',
+  inputs: ['ped_button'],
+  outputs: ['north_green', 'east_green'],
+  states: ['north_green', 'north_yellow', 'east_green', 'east_yellow'],
+  initial: 'north_green',
   transitions: [
-    { from: 's0', when: { x: '0' }, to: 's0', outputs: { a1: '1', a2: '0' } },
-    { from: 's0', when: { x: '1' }, to: 's1', outputs: { a1: '0', a2: '0' } },
-    { from: 's1', when: { x: '0' }, to: 's1', outputs: { a1: '0', a2: '1' } },
-    { from: 's1', when: { x: '1' }, to: 's0', outputs: { a1: '1', a2: '0' } },
+    { from: 'north_green', when: { ped_button: '0' }, to: 'north_green', outputs: { north_green: '1', east_green: '0' } },
+    { from: 'north_green', when: { ped_button: '1' }, to: 'north_yellow', outputs: { north_green: '0', east_green: '0' } },
+    { from: 'north_yellow', when: {}, to: 'east_green', outputs: { north_green: '0', east_green: '1' } },
+    { from: 'east_green', when: { ped_button: '0' }, to: 'east_green', outputs: { north_green: '0', east_green: '1' } },
+    { from: 'east_green', when: { ped_button: '1' }, to: 'east_yellow', outputs: { north_green: '0', east_green: '0' } },
+    { from: 'east_yellow', when: {}, to: 'north_green', outputs: { north_green: '1', east_green: '0' } },
   ],
 }
 
 const EXAMPLE_FSM_FAULT = {
   fault_schema_version: 1,
-  id: 'F-tx',
+  id: 'F-double-green',
   operator: 'transition_redirect',
-  target: { transition_index: 0 },
-  params: { to: 's1', set_outputs: { a1: '1', a2: '1' } },
+  target: { transition_index: 1 },
+  params: { to: 'east_green', set_outputs: { north_green: '1', east_green: '1' } },
 }
 
-const EXAMPLE_FSM_INVARIANT = '!(a1 & a2)'
+const EXAMPLE_FSM_INVARIANT = '!(north_green & east_green)'
 
-export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabProps): JSX.Element {
+export function FaultLab({ circuitDoc, outputSignals, onExperiment, onLoadHalfAdder }: FaultLabProps): JSX.Element {
   const [modelKind, setModelKind] = useState<'combinational' | 'fsm'>('combinational')
   const computeCircuitFault = useCallback((): string => {
     let doc: { components?: { id: string; type: string }[] } = {}
     try { doc = JSON.parse(circuitDoc) as typeof doc } catch { doc = {} }
-    const gate = doc.components?.find((c) => !['INPUT', 'OUTPUT', 'CONST0', 'CONST1'].includes(c.type))
+    const gate = doc.components?.find((c) => c.type === 'AND')
+      ?? doc.components?.find((c) => !['INPUT', 'OUTPUT', 'CONST0', 'CONST1'].includes(c.type))
     const fault = { ...EXAMPLE_COMB_FAULT, target: { component_id: gate?.id ?? '', pin: 'a' } }
     return JSON.stringify(fault, null, 2)
   }, [circuitDoc])
@@ -117,14 +133,54 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
   const [repair, setRepair] = useState<RepairResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const requestVersion = useRef(0)
+
+  const nextRequest = useCallback((): number => {
+    requestVersion.current += 1
+    setBusy(false)
+    setBatchBusy(false)
+    return requestVersion.current
+  }, [])
+
+  const clearReports = useCallback((): void => {
+    nextRequest()
+    setExperiment(null)
+    setRepair(null)
+    setBatchReport(null)
+    setError(null)
+    setBatchError(null)
+  }, [nextRequest])
+
+  const loadExample = useCallback((): void => {
+    onLoadHalfAdder()
+    setModelKind('combinational')
+    setFaultText(JSON.stringify(HALF_ADDER_FAULT, null, 2))
+    setInvariant(HALF_ADDER_INVARIANT)
+    setBatchText(JSON.stringify([HALF_ADDER_FAULT], null, 2))
+    clearReports()
+  }, [clearReports, onLoadHalfAdder])
+
+  const reset = useCallback((): void => {
+    setModelKind('combinational')
+    setFaultText(computeCircuitFault())
+    setInvariant('')
+    setBatchText('[]')
+    clearReports()
+  }, [clearReports, computeCircuitFault])
+
+  useEffect(() => {
+    if (modelKind !== 'combinational') return
+    nextRequest()
+    setExperiment(null)
+    setRepair(null)
+  }, [circuitDoc, modelKind, nextRequest])
 
   const setKind = useCallback((kind: 'combinational' | 'fsm'): void => {
     setModelKind(kind)
-    setExperiment(null)
-    setRepair(null)
+    clearReports()
     if (kind === 'fsm') { setFaultText(JSON.stringify(EXAMPLE_FSM_FAULT, null, 2)); return }
     setFaultText(computeCircuitFault())
-  }, [circuitDoc, computeCircuitFault])
+  }, [clearReports, computeCircuitFault])
 
   const buildProperties = useCallback(
     (kind: 'combinational' | 'fsm', comb: string, fsm: string): Record<string, unknown>[] => {
@@ -152,6 +208,7 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
   )
 
   const runExperiment = useCallback(async (): Promise<void> => {
+    const requestId = nextRequest()
     setError(null)
     setExperiment(null)
     setRepair(null)
@@ -174,20 +231,25 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
       })
       const body = await response.json()
       if (!response.ok) {
-        setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        if (requestId === requestVersion.current) {
+          setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        }
         return
       }
       const nextExperiment = body as ExperimentResult
+      if (requestId !== requestVersion.current) return
       setExperiment(nextExperiment)
       onExperiment(nextExperiment)
     } catch (cause) {
+      if (requestId !== requestVersion.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false)
+      if (requestId === requestVersion.current) setBusy(false)
     }
-  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties, onExperiment])
+  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties, onExperiment, nextRequest])
 
   const runBatch = useCallback(async (): Promise<void> => {
+    const requestId = nextRequest()
     setBatchError(null)
     setBatchReport(null)
     setBatchBusy(true)
@@ -214,6 +276,7 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
             body: JSON.stringify({ model_kind: modelKind, model, fault, properties }),
           })
           const body = await response.json() as ExperimentResult & { detail?: { code?: string; message?: string } }
+          if (requestId !== requestVersion.current) return
           if (!response.ok) {
             results.push({
               id,
@@ -233,6 +296,7 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
             error: status === 'FAILED' ? 'experiment did not produce a conclusive property result' : null,
           })
         } catch (cause) {
+          if (requestId !== requestVersion.current) return
           results.push({
             id,
             status: 'FAILED',
@@ -245,6 +309,7 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
       const escaped_count = results.filter((result) => result.status === 'ESCAPED').length
       const failed_count = results.filter((result) => result.status === 'FAILED').length
       const completed_count = detected_count + escaped_count
+      if (requestId !== requestVersion.current) return
       setBatchReport({
         total: results.length,
         completed_count,
@@ -255,13 +320,15 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
         results,
       })
     } catch (cause) {
+      if (requestId !== requestVersion.current) return
       setBatchError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBatchBusy(false)
+      if (requestId === requestVersion.current) setBatchBusy(false)
     }
-  }, [batchText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties])
+  }, [batchText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties, nextRequest])
 
   const runRepair = useCallback(async (): Promise<void> => {
+    const requestId = nextRequest()
     setError(null)
     setRepair(null)
     setBusy(true)
@@ -283,9 +350,12 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
       })
       const applyBody = await applyResponse.json()
       if (!applyResponse.ok) {
-        setError(applyBody.detail?.message ?? applyBody.detail?.code ?? `HTTP ${applyResponse.status}`)
+        if (requestId === requestVersion.current) {
+          setError(applyBody.detail?.message ?? applyBody.detail?.code ?? `HTTP ${applyResponse.status}`)
+        }
         return
       }
+      if (requestId !== requestVersion.current) return
       const response = await fetch('/api/repair-search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -299,29 +369,56 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
       })
       const body = await response.json()
       if (!response.ok) {
-        setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        if (requestId === requestVersion.current) {
+          setError(body.detail?.message ?? body.detail?.code ?? `HTTP ${response.status}`)
+        }
         return
       }
+      if (requestId !== requestVersion.current) return
       setRepair(body as RepairResult)
     } catch (cause) {
+      if (requestId !== requestVersion.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setBusy(false)
+      if (requestId === requestVersion.current) setBusy(false)
     }
-  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties])
+  }, [faultText, modelKind, circuitDoc, invariant, fsmModelText, fsmInvariantText, buildProperties, nextRequest])
 
   return (
     <div className="workspace" aria-label="Fault diagnosis lab">
+      <section className="feature-guide engineering-guide-wide" aria-labelledby="fault-guide-title">
+        <h2 id="fault-guide-title">Faults — Test Faults</h2>
+        <p>
+          Inject a controlled fault into a copy of a model, then ask whether a property suite
+          exposes the changed behavior. Use this to judge whether your tests can actually catch defects.
+        </p>
+        <dl className="feature-guide-grid">
+          <div><dt>Why use it?</dt><dd>Learn whether a passing property suite would notice a realistic fault.</dd></div>
+          <div><dt>When?</dt><dd>After defining a safety property, before treating it as sufficient test coverage.</dd></div>
+          <div><dt>Input</dt><dd>A model, a fault description, and at least one valid detection invariant.</dd></div>
+          <div><dt>Result</dt><dd>DETECTED, ESCAPED, or FAILED, plus engine evidence and optional re-verified repairs.</dd></div>
+        </dl>
+        <ol className="guided-steps">
+          <li>Load the half-adder stuck-at example.</li>
+          <li>Run the detection experiment.</li>
+          <li>Compare nominal and faulty verdicts, then inspect any repair candidates.</li>
+        </ol>
+        <p className="term-note"><strong>Fault:</strong> a deliberate model change. <strong>Fault coverage:</strong> detected faults divided by completed experiments; failed experiments are excluded.</p>
+      </section>
+
       <section className="panel" aria-label="Fault setup">
-        <h2>Fault injection</h2>
+        <h2>1. Set up a fault experiment</h2>
         <p className="muted">
-          Pick a model, describe the fault, and run the detection experiment. For the
-          current circuit, <code>stuck_at</code> faults rewire an input pin to a constant.
-          Detection needs a property to check — give a boolean invariant for circuits.
+          Pick a model, describe the fault, and supply the rule that should hold in the nominal design.
+          For a circuit, a <code>stuck_at</code> fault replaces an input pin with a constant.
           {modelKind === 'combinational' && outputSignals.length > 0 && (
             <> Available outputs: {outputSignals.join(', ')}</>
           )}
         </p>
+        <div className="verify-form guided-actions">
+          <button type="button" onClick={loadExample}>Load Example</button>
+          <button type="button" onClick={reset}>Reset</button>
+        </div>
         <div className="verify-form">
           <button
             type="button"
@@ -348,59 +445,96 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
               className="asm-editor"
               rows={10}
               value={fsmModelText}
-              onChange={(e) => setFsmModelText(e.target.value)}
+              onChange={(e) => {
+                nextRequest()
+                setFsmModelText(e.target.value)
+                setExperiment(null)
+                setRepair(null)
+                setError(null)
+              }}
               spellCheck={false}
             />
             <div className="verify-form">
               <input
                 className="verify-input"
                 value={fsmInvariantText}
-                onChange={(e) => setFsmInvariantText(e.target.value)}
+                onChange={(e) => {
+                  nextRequest()
+                  setFsmInvariantText(e.target.value)
+                  setExperiment(null)
+                  setRepair(null)
+                  setError(null)
+                }}
                 aria-label="FSM detection invariant"
-                placeholder="detection invariant over outputs, e.g. !(a1 & a2)"
+              placeholder="e.g. !(north_green & east_green)"
               />
             </div>
           </>
         )}
+        <label className="field-label" htmlFor="fault-document">Fault JSON</label>
         <textarea
+          id="fault-document"
           className="asm-editor"
           rows={10}
           value={faultText}
-          onChange={(e) => setFaultText(e.target.value)}
+          onChange={(e) => {
+            nextRequest()
+            setFaultText(e.target.value)
+            setExperiment(null)
+            setRepair(null)
+            setError(null)
+          }}
           spellCheck={false}
           aria-label="Fault JSON"
         />
         {modelKind === 'combinational' && (
           <div className="verify-form">
+            <label className="field-label" htmlFor="detection-invariant">Detection invariant</label>
             <input
+              id="detection-invariant"
               className="verify-input"
               value={invariant}
-              onChange={(e) => setInvariant(e.target.value)}
+              onChange={(e) => {
+                nextRequest()
+                setInvariant(e.target.value)
+                setExperiment(null)
+                setRepair(null)
+                setError(null)
+              }}
               aria-label="Detection invariant"
-              placeholder={`detection invariant over outputs, e.g. !(${outputSignals[0] ?? 'carry'} & ${outputSignals[1] ?? 'sum'})`}
+              placeholder={`e.g. !(${outputSignals[0] ?? 'sum'} & ${outputSignals[1] ?? 'carry_out'})`}
             />
           </div>
         )}
         <div className="verify-form">
           <button type="button" onClick={() => void runExperiment()} disabled={busy}>
-            {busy ? 'Running…' : 'Run detection experiment'}
+            {busy ? 'Running…' : '2. Run detection experiment'}
           </button>
           <button type="button" onClick={() => void runRepair()} disabled={busy}>
-            Search repairs
+            {busy ? 'Running…' : 'Search repairs'}
           </button>
         </div>
-        {error !== null && <p className="banner-error">{error}</p>}
+        {error !== null && <p className="banner-error" role="alert">Fault experiment error: {error}</p>}
+        <section className="workflow-status" aria-live="polite" aria-label="Fault experiment status">
+          {busy && <p role="status">Running the nominal and faulty models through the property suite…</p>}
+          {!busy && experiment === null && error === null && <p>No fault experiment yet. Load the stuck-at example, then run detection.</p>}
+        </section>
 
         <h3>Batch fault coverage</h3>
         <p className="muted">
           Paste a JSON array of faults to test them all at once — see which are
-          detected by the property suite and which escape it.
+          detected by the property suite and which escape it. Failed experiments are reported separately and never increase coverage.
         </p>
         <textarea
           className="asm-editor"
           rows={6}
           value={batchText}
-          onChange={(e) => setBatchText(e.target.value)}
+          onChange={(e) => {
+            nextRequest()
+            setBatchText(e.target.value)
+            setBatchReport(null)
+            setBatchError(null)
+          }}
           spellCheck={false}
           aria-label="Batch fault JSON array"
           placeholder='[{ "fault_schema_version": 1, "id": "F1", … }, …]'
@@ -410,7 +544,7 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
             {batchBusy ? 'Running…' : 'Run batch coverage'}
           </button>
         </div>
-        {batchError !== null && <p className="banner-error">{batchError}</p>}
+        {batchError !== null && <p className="banner-error" role="alert">Batch coverage error: {batchError}</p>}
         {batchReport !== null && (
           <div className="counterexample" aria-label="Fault coverage report">
             <p>
@@ -438,19 +572,22 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
       </section>
 
       {experiment !== null && (
-        <section className="panel" aria-label="Diagnosis report">
-          <h2>Diagnosis report</h2>
+        <section className="panel" aria-label="Diagnosis report" aria-live="polite">
+          <h2>Detection result</h2>
           <p>
             <span className={`verdict-chip ${experiment.status === 'DETECTED' ? 'verdict-PASS' : experiment.status === 'ESCAPED' ? 'verdict-FAIL' : 'scope-chip'}`}>
               {experiment.status}
             </span>
             <span className="muted">
               {experiment.status === 'DETECTED'
-                ? ' the property suite observed faulty behavior'
+                ? ' The valid property suite observed faulty behavior.'
                 : experiment.status === 'ESCAPED'
-                  ? ' the valid property suite did not observe the fault'
-                  : ' the experiment was inconclusive and is not counted as escaped'}
+                  ? ' The valid property suite did not observe this fault.'
+                  : ' The experiment was inconclusive and is not counted as escaped.'}
             </span>
+          </p>
+          <p className="muted">
+            A detected fault means at least one property passed on the nominal model and failed on the faulty model.
           </p>
           <table className="trace-table">
             <thead>
@@ -458,8 +595,8 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
             </thead>
             <tbody>
               {experiment.checks.map((c) => (
-                <tr key={c.property_id}>
-                  <td>{c.property_id}</td>
+                <tr key={c.id}>
+                  <td>{c.id}</td>
                   <td>{c.nominal_verdict}</td>
                   <td>{c.faulty_verdict}</td>
                 </tr>
@@ -469,6 +606,7 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
           {experiment.behavior.first_divergence !== null && (
             <div>
               <h3>First divergence</h3>
+              <p className="muted">The first engine-observed difference between nominal and faulty behavior.</p>
               <pre className="counterexample">{JSON.stringify(experiment.behavior.first_divergence, null, 2)}</pre>
             </div>
           )}
@@ -476,18 +614,33 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment }: FaultLabPr
       )}
 
       {repair !== null && (
-        <section className="panel" aria-label="Repair results">
+        <section className="panel" aria-label="Repair results" aria-live="polite">
           <h2>Repair search</h2>
           <p>
             <span className={`verdict-chip ${repair.re_verified ? 'verdict-PASS' : 'verdict-FAIL'}`}>
               {repair.re_verified ? 'RE-VERIFIED' : 'UNVERIFIED'}
             </span>
-            <span className="muted"> every candidate below was checked against the property suite</span>
+            <span className="muted"> candidates below include the backend&apos;s property-suite verdicts</span>
           </p>
+          {repair.candidates_considered !== undefined && (
+            <p className="muted">{repair.candidates_considered} candidate(s) considered{repair.cap !== undefined ? ` (limit ${repair.cap})` : ''}.</p>
+          )}
           <ul className="issue-list">
-            {repair.candidates.map((c) => (
-              <li key={c.id} className="issue">
-                {c.id}: {c.valid ? 'valid repair' : 'rejected'} {c.description ? `— ${c.description}` : ''}
+            {repair.candidates.map((candidate, index) => (
+              <li key={index} className="issue">
+                <strong>Candidate {index + 1}: {candidate.valid ? 'valid repair' : 'rejected'}</strong>
+                {candidate.note !== null && <span> — {candidate.note}</span>}
+                <div className="repair-verdicts">
+                  {candidate.verdicts.map((verdict, verdictIndex) => (
+                    <span key={verdictIndex} className={`scope-chip ${verdict.verdict === 'PASS' ? 'repair-verdict-pass' : 'repair-verdict-fail'}`}>
+                      {verdict.id ?? verdict.property_id ?? `property ${verdictIndex + 1}`}: {verdict.verdict ?? 'unknown'}
+                    </span>
+                  ))}
+                </div>
+                <details>
+                  <summary>Candidate patch</summary>
+                  <pre className="counterexample">{JSON.stringify(candidate.patch, null, 2)}</pre>
+                </details>
               </li>
             ))}
           </ul>
