@@ -25,6 +25,14 @@ interface FsmCycle {
   transition_index: number | null
 }
 
+export interface FsmSimulationResult extends Record<string, unknown> {
+  scope: string
+  input_hash: string
+  cycles: FsmCycle[]
+  final_state: string
+  unmatched_count: number
+}
+
 export interface FsmVerificationResult extends Record<string, unknown> {
   verdict: string
   scope: string
@@ -34,6 +42,9 @@ export interface FsmVerificationResult extends Record<string, unknown> {
 
 interface FsmLabProps {
   onVerification: (result: FsmVerificationResult) => void
+  onSimulation: (result: FsmSimulationResult) => void
+  onOpenExplain: (result: FsmVerificationResult) => void
+  onOpenSimulationExplain: (result: FsmSimulationResult) => void
 }
 
 const EXAMPLE_FSM: FsmDoc = {
@@ -67,11 +78,13 @@ const EXAMPLE_SEQUENCE = [
 const EXAMPLE_INVARIANT = '!(north_green & east_green)'
 
 function whenLabel(when: Record<string, string>): string {
-  return Object.entries(when).map(([k, v]) => `${k}=${v}`).join(' ')
+  const label = Object.entries(when).map(([k, v]) => `${k}=${v}`).join(' ')
+  return label || 'always'
 }
 
 function outputsLabel(outputs: Record<string, string>): string {
-  return Object.entries(outputs).map(([k, v]) => `${k}=${v}`).join(' ')
+  const label = Object.entries(outputs).map(([k, v]) => `${k}=${v}`).join(' ')
+  return label || 'no output values'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -82,48 +95,131 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string' && item.length > 0)
 }
 
+function overlapConditions(left: Record<string, string>, right: Record<string, string>): boolean {
+  return Object.entries(left).every(([signal, value]) => right[signal] === undefined || right[signal] === value)
+}
+
+function validateFsmDocument(raw: unknown): { fsm: FsmDoc | null; problem: string | null } {
+  if (!isRecord(raw)) return { fsm: null, problem: 'FSM document must be an object' }
+  if (raw.fsm_schema_version !== 1) return { fsm: null, problem: 'FSM needs fsm_schema_version: 1' }
+  if (!isStringArray(raw.inputs) || new Set(raw.inputs).size !== raw.inputs.length) {
+    return { fsm: null, problem: 'Input signal names must be non-empty and unique' }
+  }
+  if (!isStringArray(raw.outputs) || new Set(raw.outputs).size !== raw.outputs.length) {
+    return { fsm: null, problem: 'Output signal names must be non-empty and unique' }
+  }
+  if (!isStringArray(raw.states) || raw.states.length === 0 || new Set(raw.states).size !== raw.states.length) {
+    return { fsm: null, problem: 'State names must be non-empty, unique, and include at least one state' }
+  }
+  if (typeof raw.initial !== 'string' || !raw.states.includes(raw.initial)) {
+    return { fsm: null, problem: 'Choose one declared state as the initial state' }
+  }
+  if (!Array.isArray(raw.transitions) || raw.transitions.length === 0) {
+    return { fsm: null, problem: 'Add at least one transition before running the machine' }
+  }
+  const transitions: FsmDoc['transitions'] = []
+  for (const [index, candidate] of raw.transitions.entries()) {
+    if (!isRecord(candidate) || typeof candidate.from !== 'string' || typeof candidate.to !== 'string') {
+      return { fsm: null, problem: `Transition ${index + 1} needs a source and destination state` }
+    }
+    if (!raw.states.includes(candidate.from) || !raw.states.includes(candidate.to)) {
+      return { fsm: null, problem: `Transition ${index + 1} references a state that no longer exists` }
+    }
+    if (!isRecord(candidate.when) || !isRecord(candidate.outputs)) {
+      return { fsm: null, problem: `Transition ${index + 1} needs input conditions and output values` }
+    }
+    for (const [signal, value] of Object.entries(candidate.when)) {
+      if (!raw.inputs.includes(signal) || (value !== '0' && value !== '1')) {
+        return { fsm: null, problem: `Transition ${index + 1} has an invalid input condition` }
+      }
+    }
+    for (const [signal, value] of Object.entries(candidate.outputs)) {
+      if (!raw.outputs.includes(signal) || (value !== '0' && value !== '1')) {
+        return { fsm: null, problem: `Transition ${index + 1} has an invalid output value` }
+      }
+    }
+    transitions.push({
+      from: candidate.from,
+      to: candidate.to,
+      when: candidate.when as Record<string, string>,
+      outputs: candidate.outputs as Record<string, string>,
+    })
+  }
+  for (let index = 0; index < transitions.length; index += 1) {
+    for (let other = index + 1; other < transitions.length; other += 1) {
+      if (transitions[index].from === transitions[other].from
+        && overlapConditions(transitions[index].when, transitions[other].when)) {
+        return { fsm: null, problem: `Transitions ${index + 1} and ${other + 1} overlap from ${transitions[index].from}. Give them distinct input conditions.` }
+      }
+    }
+  }
+  for (const state of raw.states) {
+    const outgoing = transitions.filter((transition) => transition.from === state)
+    if (outgoing.length === 0) {
+      return { fsm: null, problem: `State "${state}" has no outgoing transition. Add one before running the machine.` }
+    }
+    // Keep this local completeness check bounded for wide teaching examples.
+    const inputNames = raw.inputs as string[]
+    if (inputNames.length <= 6) {
+      const total = 1 << inputNames.length
+      for (let index = 0; index < total; index += 1) {
+        const vector = Object.fromEntries(inputNames.map((signal, signalIndex) => [
+          signal,
+          ((index >> (inputNames.length - 1 - signalIndex)) & 1) === 1 ? '1' : '0',
+        ])) as Record<string, string>
+        if (!outgoing.some((transition) => Object.entries(transition.when).every(([signal, value]) => vector[signal] === value))) {
+          const inputText = Object.entries(vector).map(([signal, value]) => `${signal}=${value}`).join(', ')
+          return { fsm: null, problem: `State "${state}" has no transition for ${inputText || 'the default input'}. Add a matching transition.` }
+        }
+      }
+    }
+  }
+  return {
+    fsm: {
+      fsm_schema_version: 1,
+      name: typeof raw.name === 'string' ? raw.name : undefined,
+      inputs: [...raw.inputs],
+      outputs: [...raw.outputs],
+      states: [...raw.states],
+      initial: raw.initial,
+      transitions,
+    },
+    problem: null,
+  }
+}
+
 function parseFsmDocument(text: string): { fsm: FsmDoc | null; problem: string | null } {
   try {
-    const raw = JSON.parse(text) as unknown
-    if (!isRecord(raw)) return { fsm: null, problem: 'FSM document must be a JSON object' }
-    if (raw.fsm_schema_version !== 1) return { fsm: null, problem: 'FSM needs fsm_schema_version: 1' }
-    if (!isStringArray(raw.inputs)) return { fsm: null, problem: 'FSM needs an "inputs" array of non-empty strings' }
-    if (!isStringArray(raw.outputs)) return { fsm: null, problem: 'FSM needs an "outputs" array of non-empty strings' }
-    if (!isStringArray(raw.states) || raw.states.length === 0) {
-      return { fsm: null, problem: 'FSM needs a non-empty "states" array of non-empty strings' }
-    }
-    if (new Set(raw.states).size !== raw.states.length) return { fsm: null, problem: 'FSM state names must be unique' }
-    if (typeof raw.initial !== 'string' || !raw.states.includes(raw.initial)) {
-      return { fsm: null, problem: 'FSM "initial" must name a declared state' }
-    }
-    if (!Array.isArray(raw.transitions) || raw.transitions.length === 0) {
-      return { fsm: null, problem: 'FSM needs a non-empty "transitions" array' }
-    }
-    for (const [index, transition] of raw.transitions.entries()) {
-      if (!isRecord(transition)) return { fsm: null, problem: `Transition ${index} must be an object` }
-      if (typeof transition.from !== 'string' || !raw.states.includes(transition.from)) {
-        return { fsm: null, problem: `Transition ${index} needs a declared "from" state` }
-      }
-      if (typeof transition.to !== 'string' || !raw.states.includes(transition.to)) {
-        return { fsm: null, problem: `Transition ${index} needs a declared "to" state` }
-      }
-      if (!isRecord(transition.when) || !isRecord(transition.outputs)) {
-        return { fsm: null, problem: `Transition ${index} needs object "when" and "outputs" fields` }
-      }
-    }
-    return { fsm: raw as unknown as FsmDoc, problem: null }
+    return validateFsmDocument(JSON.parse(text) as unknown)
   } catch (cause) {
     return { fsm: null, problem: cause instanceof Error ? cause.message : String(cause) }
   }
 }
 
-export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
-  const [fsmText, setFsmText] = useState(JSON.stringify(EXAMPLE_FSM, null, 2))
-  const [sequenceText, setSequenceText] = useState(JSON.stringify(EXAMPLE_SEQUENCE))
+function cloneFsm(fsm: FsmDoc): FsmDoc {
+  return JSON.parse(JSON.stringify(fsm)) as FsmDoc
+}
+
+function cloneSequence(sequence: Record<string, string>[]): Record<string, string>[] {
+  return sequence.map((step) => ({ ...step }))
+}
+
+export function FsmLab({ onVerification, onSimulation, onOpenExplain, onOpenSimulationExplain }: FsmLabProps): JSX.Element {
+  const [fsm, setFsm] = useState<FsmDoc>(() => cloneFsm(EXAMPLE_FSM))
+  const [inputSequence, setInputSequence] = useState<Record<string, string>[]>(() => cloneSequence(EXAMPLE_SEQUENCE))
+  const [advancedFsmText, setAdvancedFsmText] = useState(JSON.stringify(EXAMPLE_FSM, null, 2))
+  const [advancedSequenceText, setAdvancedSequenceText] = useState(JSON.stringify(EXAMPLE_SEQUENCE, null, 2))
+  const [newState, setNewState] = useState('')
+  const [newInput, setNewInput] = useState('')
+  const [newOutput, setNewOutput] = useState('')
+  const [builderError, setBuilderError] = useState<string | null>(null)
+  const [invariantLeft, setInvariantLeft] = useState(EXAMPLE_FSM.outputs[0])
+  const [invariantRight, setInvariantRight] = useState(EXAMPLE_FSM.outputs[1])
   const [cycles, setCycles] = useState<FsmCycle[] | null>(null)
   const [finalState, setFinalState] = useState<string | null>(null)
   const [simulationScope, setSimulationScope] = useState<string | null>(null)
   const [simTransitionIndexes, setSimTransitionIndexes] = useState<Set<number> | null>(null)
+  const [simulationResult, setSimulationResult] = useState<FsmSimulationResult | null>(null)
   const [reachable, setReachable] = useState<string[] | null>(null)
   const [reachableScope, setReachableScope] = useState<string | null>(null)
   const [invariantText, setInvariantText] = useState(EXAMPLE_INVARIANT)
@@ -134,13 +230,14 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
   const [verifying, setVerifying] = useState(false)
   const requestVersion = useRef(0)
 
-  const parsed = useMemo(() => parseFsmDocument(fsmText), [fsmText])
+  const parsed = useMemo(() => validateFsmDocument(fsm), [fsm])
 
   const clearSimulation = useCallback((): void => {
     setCycles(null)
     setFinalState(null)
     setSimulationScope(null)
     setSimTransitionIndexes(null)
+    setSimulationResult(null)
   }, [])
 
   const nextRequest = useCallback((): number => {
@@ -161,27 +258,183 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
   }, [clearSimulation, nextRequest])
 
   const loadExample = useCallback((): void => {
-    setFsmText(JSON.stringify(EXAMPLE_FSM, null, 2))
-    setSequenceText(JSON.stringify(EXAMPLE_SEQUENCE, null, 2))
+    setFsm(cloneFsm(EXAMPLE_FSM))
+    setInputSequence(cloneSequence(EXAMPLE_SEQUENCE))
+    setAdvancedFsmText(JSON.stringify(EXAMPLE_FSM, null, 2))
+    setAdvancedSequenceText(JSON.stringify(EXAMPLE_SEQUENCE, null, 2))
     setInvariantText(EXAMPLE_INVARIANT)
+    setInvariantLeft(EXAMPLE_FSM.outputs[0])
+    setInvariantRight(EXAMPLE_FSM.outputs[1])
+    setBuilderError(null)
     clearResults()
   }, [clearResults])
 
   const reset = useCallback((): void => {
+    setFsm(cloneFsm(EXAMPLE_FSM))
+    setInputSequence(cloneSequence(EXAMPLE_SEQUENCE))
+    setInvariantText(EXAMPLE_INVARIANT)
+    setInvariantLeft(EXAMPLE_FSM.outputs[0])
+    setInvariantRight(EXAMPLE_FSM.outputs[1])
+    setBuilderError(null)
     clearResults()
   }, [clearResults])
 
-  const handleFsmChange = useCallback((text: string): void => {
-    setFsmText(text)
+  const updateFsm = useCallback((change: (draft: FsmDoc) => void): void => {
+    const next = cloneFsm(fsm)
+    change(next)
+    setFsm(next)
+    setBuilderError(null)
     clearResults()
-  }, [clearResults])
+  }, [clearResults, fsm])
 
-  const handleSequenceChange = useCallback((text: string): void => {
+  const updateSequence = useCallback((next: Record<string, string>[]): void => {
     nextRequest()
-    setSequenceText(text)
+    setInputSequence(next)
     clearSimulation()
     setError(null)
   }, [clearSimulation, nextRequest])
+
+  const addState = useCallback((): void => {
+    const name = newState.trim()
+    if (!name) {
+      setBuilderError('Enter a name for the new state.')
+      return
+    }
+    if (fsm.states.includes(name)) {
+      setBuilderError(`A state named "${name}" already exists.`)
+      return
+    }
+    updateFsm((draft) => { draft.states.push(name) })
+    setNewState('')
+  }, [fsm.states, newState, updateFsm])
+
+  const renameState = useCallback((oldName: string, nextName: string): void => {
+    const name = nextName.trim()
+    if (!name || (name !== oldName && fsm.states.includes(name))) {
+      setBuilderError(name ? `A state named "${name}" already exists.` : 'State names cannot be empty.')
+      return
+    }
+    if (name === oldName) return
+    updateFsm((draft) => {
+      draft.states = draft.states.map((state) => state === oldName ? name : state)
+      if (draft.initial === oldName) draft.initial = name
+      draft.transitions = draft.transitions.map((transition) => ({
+        ...transition,
+        from: transition.from === oldName ? name : transition.from,
+        to: transition.to === oldName ? name : transition.to,
+      }))
+    })
+  }, [fsm.states, updateFsm])
+
+  const removeState = useCallback((state: string): void => {
+    if (fsm.states.length === 1) {
+      setBuilderError('An FSM needs at least one state.')
+      return
+    }
+    updateFsm((draft) => {
+      draft.states = draft.states.filter((item) => item !== state)
+      draft.transitions = draft.transitions.filter((transition) => transition.from !== state && transition.to !== state)
+      if (draft.initial === state) draft.initial = draft.states[0]
+    })
+  }, [fsm.states.length, updateFsm])
+
+  const addSignal = useCallback((kind: 'input' | 'output'): void => {
+    const value = (kind === 'input' ? newInput : newOutput).trim()
+    const existing = kind === 'input' ? fsm.inputs : fsm.outputs
+    if (!value || existing.includes(value)) {
+      setBuilderError(value ? `${kind === 'input' ? 'Input' : 'Output'} names must be unique.` : `Enter an ${kind} name.`)
+      return
+    }
+    updateFsm((draft) => {
+      if (kind === 'input') draft.inputs.push(value)
+      else draft.outputs.push(value)
+    })
+    if (kind === 'input') setNewInput('')
+    else setNewOutput('')
+  }, [fsm.inputs, fsm.outputs, newInput, newOutput, updateFsm])
+
+  const removeSignal = useCallback((kind: 'input' | 'output', signal: string): void => {
+    updateFsm((draft) => {
+      if (kind === 'input') {
+        draft.inputs = draft.inputs.filter((item) => item !== signal)
+        draft.transitions = draft.transitions.map((transition) => {
+          const { [signal]: _removed, ...when } = transition.when
+          return { ...transition, when }
+        })
+      } else {
+        draft.outputs = draft.outputs.filter((item) => item !== signal)
+        draft.transitions = draft.transitions.map((transition) => {
+          const { [signal]: _removed, ...outputs } = transition.outputs
+          return { ...transition, outputs }
+        })
+      }
+    })
+    setInputSequence((current) => current.map((step) => {
+      const { [signal]: _removed, ...rest } = step
+      return rest
+    }))
+    if (kind === 'output') {
+      const remaining = fsm.outputs.filter((item) => item !== signal)
+      if (signal === invariantLeft) setInvariantLeft(remaining[0] ?? '')
+      if (signal === invariantRight) setInvariantRight(remaining[1] ?? remaining[0] ?? '')
+    }
+  }, [fsm.outputs, invariantLeft, invariantRight, updateFsm])
+
+  const addTransition = useCallback((): void => {
+    if (fsm.states.length === 0) {
+      setBuilderError('Add a state before adding a transition.')
+      return
+    }
+    updateFsm((draft) => {
+      draft.transitions.push({ from: draft.initial, to: draft.initial, when: {}, outputs: {} })
+    })
+  }, [fsm.states.length, updateFsm])
+
+  const updateTransition = useCallback((index: number, change: (transition: FsmDoc['transitions'][number]) => void): void => {
+    updateFsm((draft) => {
+      const transition = draft.transitions[index]
+      if (transition) change(transition)
+    })
+  }, [updateFsm])
+
+  const setTransitionValue = useCallback((index: number, field: 'when' | 'outputs', signal: string, value: string): void => {
+    updateTransition(index, (transition) => {
+      if (value === '') delete transition[field][signal]
+      else transition[field][signal] = value
+    })
+  }, [updateTransition])
+
+  const importAdvancedFsm = useCallback((): void => {
+    const imported = parseFsmDocument(advancedFsmText)
+    if (imported.fsm === null) {
+      setBuilderError(imported.problem)
+      return
+    }
+    setFsm(imported.fsm)
+    setBuilderError(null)
+    clearResults()
+  }, [advancedFsmText, clearResults])
+
+  const importAdvancedSequence = useCallback((): void => {
+    try {
+      const candidate = JSON.parse(advancedSequenceText) as unknown
+      if (!Array.isArray(candidate) || !candidate.every(isRecord)) throw new Error('Sequence must be an array of input objects.')
+      const sequence = candidate.map((step, index) => {
+        const result: Record<string, string> = {}
+        for (const [signal, value] of Object.entries(step)) {
+          if (!fsm.inputs.includes(signal) || (value !== '0' && value !== '1')) {
+            throw new Error(`Step ${index + 1} must use declared input names with values 0 or 1.`)
+          }
+          result[signal] = value
+        }
+        return result
+      })
+      updateSequence(sequence)
+      setBuilderError(null)
+    } catch (cause) {
+      setBuilderError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [advancedSequenceText, fsm.inputs, updateSequence])
 
   const handleInvariantChange = useCallback((text: string): void => {
     nextRequest()
@@ -197,8 +450,7 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
     clearSimulation()
     setSimulating(true)
     try {
-      const sequence =
-        sequenceOverride ?? (JSON.parse(sequenceText) as Record<string, string>[])
+      const sequence = sequenceOverride ?? inputSequence
       const response = await fetch('/api/fsm/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -213,19 +465,29 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
       }
       if (requestId !== requestVersion.current) return
       const nextCycles = body.cycles as FsmCycle[]
+      const nextSimulation: FsmSimulationResult = {
+        ...(body as Record<string, unknown>),
+        cycles: nextCycles,
+        final_state: String(body.final_state ?? ''),
+        scope: typeof body.scope === 'string' ? body.scope : 'unknown',
+        input_hash: typeof body.input_hash === 'string' ? body.input_hash : '',
+        unmatched_count: typeof body.unmatched_count === 'number' ? body.unmatched_count : 0,
+      }
       setCycles(nextCycles)
-      setFinalState(body.final_state as string)
-      setSimulationScope(typeof body.scope === 'string' ? body.scope : null)
+      setFinalState(nextSimulation.final_state)
+      setSimulationScope(nextSimulation.scope)
       setSimTransitionIndexes(new Set(
         nextCycles.flatMap((cycle) => cycle.transition_index === null ? [] : [cycle.transition_index]),
       ))
+      setSimulationResult(nextSimulation)
+      onSimulation(nextSimulation)
     } catch (cause) {
       if (requestId !== requestVersion.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       if (requestId === requestVersion.current) setSimulating(false)
     }
-  }, [parsed.fsm, sequenceText, clearSimulation, nextRequest])
+  }, [parsed.fsm, inputSequence, clearSimulation, nextRequest, onSimulation])
 
   const computeReachable = useCallback(async (): Promise<void> => {
     if (parsed.fsm === null) return
@@ -384,7 +646,7 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
         <dl className="feature-guide-grid">
           <div><dt>Why use it?</dt><dd>See a state machine&apos;s paths before a missing transition becomes a bug.</dd></div>
           <div><dt>When?</dt><dd>When behavior depends on the current mode, phase, or previous event.</dd></div>
-          <div><dt>Input</dt><dd>FSM JSON, an input sequence, and optionally an output invariant.</dd></div>
+          <div><dt>Input</dt><dd>States, signals, transitions, input steps, and optionally an output invariant.</dd></div>
           <div><dt>Result</dt><dd>A simulated trace, reachable states, or a checked invariant with a replayable counterexample.</dd></div>
         </dl>
         <ol className="guided-steps">
@@ -400,35 +662,145 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
       </section>
 
       <section className="panel" aria-label="FSM editor">
-        <h2>1. Define or load a state machine</h2>
+        <h2>1. Build a state machine</h2>
         <p className="muted">
-          Start with the traffic-light exercise, then edit the JSON when you are ready.
+          Start with the traffic-light exercise, then describe its states, signals, and transitions with the controls below.
           The engine validates the model before it simulates, checks reachability, or verifies a property.
         </p>
         <div className="verify-form guided-actions">
           <button type="button" onClick={loadExample}>Load Example</button>
-          <button type="button" onClick={reset} title="Clear results and keep the current FSM inputs">Reset</button>
+          <button type="button" onClick={reset} title="Restore the traffic-light example">Reset</button>
         </div>
-        <label className="field-label" htmlFor="fsm-document">FSM JSON</label>
-        <textarea
-          id="fsm-document"
-          className="asm-editor"
-          rows={12}
-          value={fsmText}
-          onChange={(e) => handleFsmChange(e.target.value)}
-          spellCheck={false}
-          aria-label="FSM JSON"
+
+        <label className="field-label" htmlFor="fsm-name">Machine name (optional)</label>
+        <input
+          id="fsm-name"
+          className="verify-input"
+          value={fsm.name ?? ''}
+          onChange={(event) => updateFsm((draft) => { draft.name = event.target.value || undefined })}
+          placeholder="e.g. traffic_light"
         />
-        <label className="field-label" htmlFor="fsm-sequence">2. Provide input steps</label>
+
+        <h3>States</h3>
+        <p className="muted">A state is the current mode of the machine. Choose the state where execution begins.</p>
         <div className="verify-form">
           <input
-            id="fsm-sequence"
             className="verify-input"
-            value={sequenceText}
-            onChange={(e) => handleSequenceChange(e.target.value)}
-            aria-label="Input sequence JSON"
-            placeholder='e.g. [{"ped_button":"0"},{"ped_button":"1"}]'
+            value={newState}
+            onChange={(event) => setNewState(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addState() } }}
+            placeholder="New state, e.g. idle"
+            aria-label="New state name"
           />
+          <button type="button" onClick={addState}>Add state</button>
+          <label htmlFor="fsm-initial">Initial state</label>
+          <select
+            id="fsm-initial"
+            value={fsm.initial}
+            onChange={(event) => updateFsm((draft) => { draft.initial = event.target.value })}
+          >
+            {fsm.states.map((state) => <option key={state} value={state}>{state}</option>)}
+          </select>
+        </div>
+        <div className="issue-list" aria-label="FSM states">
+          {fsm.states.map((state) => (
+            <div className="issue-row" key={state}>
+              <input
+                className="verify-input"
+                defaultValue={state}
+                onBlur={(event) => renameState(state, event.target.value)}
+                aria-label={`Rename state ${state}`}
+              />
+              {state === fsm.initial && <span className="scope-chip">initial</span>}
+              <button type="button" onClick={() => removeState(state)} aria-label={`Remove state ${state}`}>Remove</button>
+            </div>
+          ))}
+        </div>
+
+        <h3>Signals</h3>
+        <p className="muted">Inputs are values supplied at each cycle. Outputs are values produced by a transition.</p>
+        <div className="verify-form">
+          <input
+            className="verify-input"
+            value={newInput}
+            onChange={(event) => setNewInput(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addSignal('input') } }}
+            placeholder="New input, e.g. button"
+            aria-label="New input signal"
+          />
+          <button type="button" onClick={() => addSignal('input')}>Add input</button>
+          <input
+            className="verify-input"
+            value={newOutput}
+            onChange={(event) => setNewOutput(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addSignal('output') } }}
+            placeholder="New output, e.g. lamp"
+            aria-label="New output signal"
+          />
+          <button type="button" onClick={() => addSignal('output')}>Add output</button>
+        </div>
+        <div className="verify-form" aria-label="Input and output signals">
+          <span className="muted">Inputs:</span>
+          {fsm.inputs.length === 0 && <span className="muted">none</span>}
+          {fsm.inputs.map((signal) => (
+            <button key={`input-${signal}`} type="button" className="scope-chip" onClick={() => removeSignal('input', signal)} title="Remove input">
+              {signal} ×
+            </button>
+          ))}
+          <span className="muted">Outputs:</span>
+          {fsm.outputs.length === 0 && <span className="muted">none</span>}
+          {fsm.outputs.map((signal) => (
+            <button key={`output-${signal}`} type="button" className="scope-chip" onClick={() => removeSignal('output', signal)} title="Remove output">
+              {signal} ×
+            </button>
+          ))}
+        </div>
+
+        <h3>Transitions</h3>
+        <p className="muted">Each transition says where to go when its input conditions match. “Any” leaves a signal unconstrained.</p>
+        <div className="guided-actions">
+          <button type="button" onClick={addTransition}>Add transition</button>
+        </div>
+        <div className="issue-list" aria-label="FSM transitions">
+          {fsm.transitions.map((transition, index) => (
+            <div className="issue-row" key={`${transition.from}-${transition.to}-${index}`}>
+              <label>
+                From
+                <select value={transition.from} onChange={(event) => updateTransition(index, (draft) => { draft.from = event.target.value })}>
+                  {fsm.states.map((state) => <option key={state} value={state}>{state}</option>)}
+                </select>
+              </label>
+              <label>
+                To
+                <select value={transition.to} onChange={(event) => updateTransition(index, (draft) => { draft.to = event.target.value })}>
+                  {fsm.states.map((state) => <option key={state} value={state}>{state}</option>)}
+                </select>
+              </label>
+              {fsm.inputs.map((signal) => (
+                <label key={`${index}-when-${signal}`}>
+                  {signal}
+                  <select value={transition.when[signal] ?? ''} onChange={(event) => setTransitionValue(index, 'when', signal, event.target.value)}>
+                    <option value="">Any</option><option value="0">0</option><option value="1">1</option>
+                  </select>
+                </label>
+              ))}
+              {fsm.outputs.map((signal) => (
+                <label key={`${index}-output-${signal}`}>
+                  {signal} output
+                  <select value={transition.outputs[signal] ?? ''} onChange={(event) => setTransitionValue(index, 'outputs', signal, event.target.value)}>
+                    <option value="">Not set</option><option value="0">0</option><option value="1">1</option>
+                  </select>
+                </label>
+              ))}
+              <button type="button" onClick={() => updateFsm((draft) => { draft.transitions.splice(index, 1) })} aria-label={`Delete transition ${index + 1}`}>Delete</button>
+            </div>
+          ))}
+        </div>
+
+        <h3>2. Provide input steps</h3>
+        <p className="muted">One row is one simulation cycle. Select 0 or 1 for every input used by a transition; “not set” will not match a transition that requires that input.</p>
+        <div className="verify-form">
+          <button type="button" onClick={() => updateSequence([...inputSequence, {}])}>Add input step</button>
           <button type="button" onClick={() => void simulate()} disabled={parsed.fsm === null || simulating}>
             {simulating ? 'Simulating…' : 'Simulate'}
           </button>
@@ -436,25 +808,58 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
             {checkingReachability ? 'Checking reachability…' : 'Reachable states'}
           </button>
         </div>
+        <div className="issue-list" aria-label="Simulation input sequence">
+          {inputSequence.map((step, index) => (
+            <div className="issue-row" key={`step-${index}`}>
+              <strong>Cycle {index + 1}</strong>
+              {fsm.inputs.map((signal) => (
+                <label key={`${index}-${signal}`}>
+                  {signal}
+                  <select
+                    value={step[signal] ?? ''}
+                    onChange={(event) => {
+                      const next = cloneSequence(inputSequence)
+                      if (event.target.value === '') delete next[index][signal]
+                      else next[index][signal] = event.target.value
+                      updateSequence(next)
+                    }}
+                  >
+                    <option value="">Not set</option><option value="0">0</option><option value="1">1</option>
+                  </select>
+                </label>
+              ))}
+              <button type="button" onClick={() => updateSequence(inputSequence.filter((_, stepIndex) => stepIndex !== index))} aria-label={`Remove input step ${index + 1}`}>Remove</button>
+            </div>
+          ))}
+        </div>
+
+        <h3>3. Check an output invariant</h3>
+        <p className="muted">An invariant is a rule that should stay true for every reachable transition.</p>
         <label className="field-label" htmlFor="fsm-invariant">3. Check an output invariant</label>
         <div className="verify-form">
-          <input
-            id="fsm-invariant"
-            className="verify-input"
-            value={invariantText}
-            onChange={(e) => handleInvariantChange(e.target.value)}
-            aria-label="FSM invariant expression over outputs"
-            placeholder="e.g. !(north_green & east_green)"
-          />
+          <select id="fsm-invariant" aria-label="Invariant first output" value={invariantLeft} onChange={(event) => setInvariantLeft(event.target.value)}>
+            {fsm.outputs.map((signal) => <option key={signal} value={signal}>{signal}</option>)}
+          </select>
+          <span className="muted">and</span>
+          <select aria-label="Invariant second output" value={invariantRight} onChange={(event) => setInvariantRight(event.target.value)}>
+            {fsm.outputs.map((signal) => <option key={signal} value={signal}>{signal}</option>)}
+          </select>
+          <button
+            type="button"
+            disabled={fsm.outputs.length < 2 || !invariantLeft || !invariantRight || invariantLeft === invariantRight}
+            onClick={() => handleInvariantChange(`!(${invariantLeft} & ${invariantRight})`)}
+          >Use “never both high” rule</button>
           <button type="button" onClick={() => void verifyInvariant()} disabled={parsed.fsm === null || invariantText.trim() === '' || verifying}>
             {verifying ? 'Checking…' : 'Check invariant'}
           </button>
         </div>
+        <p className="muted">Rule sent to the engine: <code>{invariantText}</code></p>
         <p className="term-note">
           <strong title="An invariant is an output rule that should hold for every reachable firing.">Invariant ⓘ</strong>
           : an output rule that should hold for every reachable firing.
         </p>
-        {parsed.problem !== null && <p className="banner-error" role="alert">JSON problem: {parsed.problem}</p>}
+        {builderError !== null && <p className="banner-error" role="alert">Builder problem: {builderError}</p>}
+        {parsed.problem !== null && <p className="banner-error" role="alert">Model problem: {parsed.problem}</p>}
         {error !== null && <p className="banner-error" role="alert">FSM error: {error}</p>}
         <section className="workflow-status" aria-live="polite" aria-label="FSM status">
           {simulating && <p role="status">Simulating the supplied input sequence with the FSM engine…</p>}
@@ -482,6 +887,7 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
                 ))}
               </tbody>
             </table>
+            {simulationResult !== null && <button type="button" className="sparky-cta" onClick={() => onOpenSimulationExplain(simulationResult)}>Explain this simulation</button>}
           </div>
         )}
         {reachable !== null && (
@@ -514,8 +920,11 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
                       className="sparky-cta"
                       aria-label="Replay FSM verification counterexample"
                       onClick={() => {
-                        handleSequenceChange(JSON.stringify(sequence))
-                        void simulate(sequence as Record<string, string>[])
+                        const replay = sequence.filter(isRecord).map((step) => Object.fromEntries(
+                          Object.entries(step).filter(([, value]) => value === '0' || value === '1'),
+                        )) as Record<string, string>[]
+                        updateSequence(replay)
+                        void simulate(replay)
                       }}
                     >
                       Replay counterexample ▶
@@ -524,14 +933,30 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
                 })()}
               </div>
             )}
+            <button type="button" className="sparky-cta" onClick={() => onOpenExplain(verifyResult)}>Explain this verification</button>
           </div>
         )}
+
+        <details className="advanced-details">
+          <summary>Advanced details: JSON import/export and custom expression</summary>
+          <p className="muted">JSON is optional. Import is provided for debugging or sharing an existing model; generated JSON always reflects the visual builder.</p>
+          <label className="field-label" htmlFor="fsm-advanced-import">Import FSM JSON</label>
+          <textarea id="fsm-advanced-import" className="asm-editor" rows={8} value={advancedFsmText} onChange={(event) => setAdvancedFsmText(event.target.value)} spellCheck={false} />
+          <button type="button" onClick={importAdvancedFsm}>Import FSM JSON</button>
+          <label className="field-label" htmlFor="fsm-generated-json">Generated FSM JSON</label>
+          <textarea id="fsm-generated-json" className="asm-editor" rows={8} readOnly value={JSON.stringify(fsm, null, 2)} spellCheck={false} />
+          <label className="field-label" htmlFor="fsm-sequence-import">Import input sequence JSON</label>
+          <textarea id="fsm-sequence-import" className="asm-editor" rows={4} value={advancedSequenceText} onChange={(event) => setAdvancedSequenceText(event.target.value)} spellCheck={false} />
+          <button type="button" onClick={importAdvancedSequence}>Import input sequence</button>
+          <label className="field-label" htmlFor="fsm-advanced-invariant">Custom invariant expression</label>
+          <input id="fsm-advanced-invariant" className="verify-input" value={invariantText} onChange={(event) => handleInvariantChange(event.target.value)} placeholder="e.g. !(north_green & east_green)" />
+        </details>
       </section>
 
       <section className="panel" aria-label="State graph">
         <h2>State graph</h2>
         {graph === null ? (
-          <p className="muted">Fix the JSON above to see the state graph.</p>
+          <p className="muted">Complete the state machine above to see the state graph.</p>
         ) : (
           <div className="waveform-scroll">
             <svg width={graph.W} height={graph.H} className="fsm-svg" role="img" aria-label="FSM state graph">

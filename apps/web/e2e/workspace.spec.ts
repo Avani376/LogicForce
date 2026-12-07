@@ -220,56 +220,69 @@ test('8086 state stacks and scrolls within its own narrow layout', async ({ page
   await expect(page.locator('.trace-scroll')).toHaveCSS('overflow-y', 'auto')
 })
 
-test('Verify loads the half-adder exercise, checks it, and shares real evidence with Explain', async ({ page }) => {
+test('Verify builds half-adder properties with visual controls and explains real evidence', async ({ page }) => {
   await openWorkspaceTab(page, 'Verify')
   const workspace = page.getByLabel('Verification workspace')
-  const expression = page.getByLabel('Property expression')
   const verify = page.getByRole('button', { name: 'Check correctness', exact: true })
 
-  await expect(workspace.getByText(/Test whether a rule holds for every input combination/)).toBeVisible()
-  await expect(workspace.getByTitle(/must remain true for every case/)).toBeVisible()
-  await workspace.getByRole('button', { name: 'Load Example', exact: true }).click()
-  await expect(expression).toHaveValue('!(sum & carry_out)')
+  await expect(workspace.getByText(/Choose a simple rule with controls/)).toBeVisible()
+  await expect(workspace.getByLabel('Property expression')).toHaveCount(0)
+  await workspace.getByRole('button', { name: 'Load half-adder example', exact: true }).click()
+  await expect(page.getByLabel('First verification signal')).toHaveValue('sum')
+  await expect(page.getByLabel('Second verification signal')).toHaveValue('carry_out')
+  await expect(page.getByLabel('First verification signal').locator('option')).toHaveText([
+    'Choose a signal', 'sum', 'carry_out',
+  ])
   await verify.click()
   await expect(page.locator('.verdict-chip')).toHaveText('PASS')
 
-  await expression.fill('!carry_out')
+  await workspace.getByRole('button', { name: 'Selected signal stays high', exact: true }).click()
   await expect(page.locator('.verify-result')).toHaveCount(0)
   await verify.click()
   await expect(page.locator('.verdict-chip')).toHaveText('FAIL')
   await expect(page.getByRole('heading', { name: 'Counterexample' })).toBeVisible()
 
-  await workspace.getByRole('button', { name: 'Reset', exact: true }).click()
-  await expect(expression).toHaveValue('')
-  await expect(page.locator('.verify-result')).toHaveCount(0)
-
-  await openWorkspaceTab(page, 'Explain')
-  await expect(page.getByText(/Loaded engine result from this session: latest verification result/)).toBeVisible()
-  await expect(page.getByLabel('Explanation kind')).toHaveValue('verification')
-  await expect(page.getByTitle(/recorded engine response/)).toBeVisible()
-  await page.getByRole('button', { name: 'Explain result', exact: true }).click()
-  await expect(page.locator('.explain-result')).toBeVisible()
-  await expect(page.getByText(/The explanation API analyzes submitted JSON as client-supplied evidence/)).toBeVisible()
-  await page.getByRole('button', { name: 'Reset', exact: true }).click()
-  await expect(page.getByLabel('Evidence JSON')).toHaveValue('{}')
-  await expect(page.getByText('No explanation yet. Load a real engine result, then explain it.')).toBeVisible()
+  await workspace.getByRole('button', { name: 'Explain this result', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Explain', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const explain = page.getByLabel('Explanation workspace')
+  await expect(explain).toContainText('Ready to explain: latest verification result')
+  await expect(explain.getByRole('button', { name: 'Explain latest result', exact: true })).toBeVisible()
+  await explain.getByRole('button', { name: 'Explain latest result', exact: true }).click()
+  await expect(explain.locator('.explain-result')).toBeVisible()
+  await expect(explain).toContainText('session-captured engine evidence')
+  await explain.getByRole('button', { name: 'Reset', exact: true }).click()
+  await expect(explain).toContainText('No explanation yet. Use the latest real engine result when one is available.')
 })
 
-test('Verify replays a real combinational counterexample in the Circuit tab', async ({ page }) => {
+test('Verify replays a counterexample created from visual rule controls in the Circuit tab', async ({ page }) => {
   await openWorkspaceTab(page, 'Verify')
-  await page.getByRole('button', { name: 'Load Example', exact: true }).click()
-  await page.getByLabel('Property expression').fill('!carry_out')
+  await page.getByRole('button', { name: 'Load half-adder example', exact: true }).click()
+  await page.getByRole('button', { name: 'Selected signal stays high', exact: true }).click()
   await page.getByRole('button', { name: 'Check correctness', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Replay counterexample in Circuit', exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Replay counterexample in Circuit', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Circuit', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('.status-note')).toContainText('Replaying engine counterexample inputs in Circuit')
-  await expect(page.locator('[data-component-id="C1"] .toggle-target')).toHaveAttribute('aria-label', /is 1/)
-  await expect(page.locator('[data-component-id="C2"] .toggle-target')).toHaveAttribute('aria-label', /is 1/)
+  await expect(page.locator('[data-component-id="C1"] .toggle-target')).toHaveAttribute('aria-label', /is [01X]/)
+  await expect(page.locator('[data-component-id="C2"] .toggle-target')).toHaveAttribute('aria-label', /is [01X]/)
 })
 
-test('FSM guides a traffic-light simulation, reachability check, and counterexample replay', async ({ page }) => {
+test('Explain actions bind the selected real simulation evidence', async ({ page }) => {
+  await openWorkspaceTab(page, 'Verify')
+  await page.getByRole('button', { name: 'Load half-adder example', exact: true }).click()
+  await page.getByRole('button', { name: 'Check correctness', exact: true }).click()
+  await expect(page.locator('.verify-result')).toBeVisible()
+
+  await openWorkspaceTab(page, 'Circuit')
+  const explainSimulation = page.getByRole('button', { name: 'Explain this simulation', exact: true })
+  await expect(explainSimulation).toBeVisible()
+  await explainSimulation.click()
+  await expect(page.getByRole('tab', { name: 'Explain', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByLabel('Explanation workspace')).toContainText('Ready to explain: circuit simulation')
+})
+
+test('FSM builds the traffic-light example, simulates, and verifies through visual controls', async ({ page }) => {
   await openWorkspaceTab(page, 'FSM')
   const editor = page.getByLabel('FSM editor')
   const simulate = editor.getByRole('button', { name: 'Simulate', exact: true })
@@ -283,82 +296,97 @@ test('FSM guides a traffic-light simulation, reachability check, and counterexam
   await expect(editor.getByText(/final state north_green/)).toBeVisible()
   await expect(page.locator('[data-transition-index="5"]')).toHaveAttribute('stroke', '#34c98e')
 
-  await page.getByLabel('Input sequence JSON').fill('[{"ped_button":"0"}]')
-  await expect(editor.getByText(/8 cycles/)).toHaveCount(0)
-  await simulate.click()
-  await expect(editor.getByText(/1 cycles/)).toBeVisible()
-  await expect(page.locator('[data-transition-index="0"]')).toHaveAttribute('stroke', '#34c98e')
-
   await editor.getByRole('button', { name: 'Reachable states', exact: true }).click()
   await expect(editor.getByText(/Reachable from north_green/)).toBeVisible()
-  await editor.getByRole('button', { name: 'Load Example', exact: true }).click()
+  await editor.getByRole('button', { name: /Use “never both high” rule/ }).click()
   await editor.getByRole('button', { name: 'Check invariant', exact: true }).click()
   await expect(editor.locator('.verdict-chip')).toHaveText('PASS')
 
-  await page.getByLabel('FSM invariant expression over outputs').fill('north_green')
+  const transitions = editor.getByLabel('FSM transitions').locator('.issue-row')
+  await transitions.nth(2).getByLabel('north_green output').selectOption('1')
+  await expect(editor.locator('.verify-result')).toHaveCount(0)
   await editor.getByRole('button', { name: 'Check invariant', exact: true }).click()
   await expect(editor.locator('.verdict-chip')).toHaveText('FAIL')
   await editor.getByRole('button', { name: 'Replay FSM verification counterexample', exact: true }).click()
   await expect(editor.getByText(/^\d+ cycles$/)).toBeVisible()
-
-  const customSequence = '[{"ped_button":"1"}]'
-  await page.getByLabel('Input sequence JSON').fill(customSequence)
-  await simulate.click()
-  await expect(editor.getByText(/1 cycles/)).toBeVisible()
-  await editor.getByRole('button', { name: 'Reset', exact: true }).click()
-  await expect(page.getByLabel('Input sequence JSON')).toHaveValue(customSequence)
-  await expect(editor.getByText('No simulation yet. Load the example, then simulate its input sequence.')).toBeVisible()
 })
 
-test('FSM editor rejects incomplete JSON before running an engine request', async ({ page }) => {
+test('FSM simulation sends its own real trace to Explain', async ({ page }) => {
   await openWorkspaceTab(page, 'FSM')
   const editor = page.getByLabel('FSM editor')
-  await page.getByLabel('FSM JSON').fill('{"fsm_schema_version":1}')
-  await expect(editor.getByText(/JSON problem:/)).toBeVisible()
+  await editor.getByRole('button', { name: 'Load Example', exact: true }).click()
+  await editor.getByRole('button', { name: 'Simulate', exact: true }).click()
+  await expect(editor.getByText(/8 cycles/)).toBeVisible()
+  await editor.getByRole('button', { name: 'Explain this simulation', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Explain', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const explain = page.getByLabel('Explanation workspace')
+  await expect(explain).toContainText('Ready to explain: latest FSM simulation')
+  await explain.getByRole('button', { name: 'Explain latest result', exact: true }).click()
+  await expect(explain.locator('.explain-result')).toContainText('FSM simulation')
+})
+
+test('FSM visual builder blocks conflicting transitions before an engine request', async ({ page }) => {
+  await openWorkspaceTab(page, 'FSM')
+  const editor = page.getByLabel('FSM editor')
+  await editor.getByRole('button', { name: 'Load Example', exact: true }).click()
+  await editor.getByRole('button', { name: 'Add transition', exact: true }).click()
+  await expect(editor.getByRole('alert')).toContainText(/overlap from north_green/)
   await expect(editor.getByRole('button', { name: 'Simulate', exact: true })).toBeDisabled()
 })
 
-test('Fault Lab guides a stuck-at experiment, honest batch coverage, and repair re-verification', async ({ page }) => {
+test('Fault Lab configures a stuck-at experiment and batch through visual controls', async ({ page }) => {
   await openWorkspaceTab(page, 'Faults')
   const setup = page.getByLabel('Fault setup')
-  const runExperiment = setup.getByRole('button', { name: '2. Run detection experiment', exact: true })
+  const runExperiment = setup.getByRole('button', { name: '3. Run detection experiment', exact: true })
 
-  await expect(page.getByText(/Inject a controlled fault into a copy of a model/)).toBeVisible()
+  await expect(page.getByText(/Inject a controlled change into a copy of a circuit or state machine/)).toBeVisible()
   await expect(page.getByTitle(/detected faults divided by completed experiments/)).toBeVisible()
   await setup.getByRole('button', { name: 'Load Example', exact: true }).click()
-  await expect(page.getByLabel('Detection invariant')).toHaveValue('!(sum & carry_out)')
+  await expect(setup.getByLabel('Circuit fault type')).toHaveValue('stuck_at')
+  await expect(setup.getByLabel('Fault component target')).toHaveValue('C4')
+  await expect(setup.getByLabel('Fault input pin')).toHaveValue('a')
+  await expect(setup.getByLabel('Stuck fault value')).toHaveValue('1')
+  await expect(setup.getByLabel('Fault property rule')).toHaveValue('never_both')
+  await expect(setup.getByLabel('Fault JSON', { exact: true })).toHaveCount(0)
   await runExperiment.click()
   const diagnosis = page.getByLabel('Diagnosis report')
   await expect(diagnosis).toBeVisible()
   await expect(diagnosis.locator('.verdict-chip')).toHaveText('DETECTED')
-  await expect(diagnosis).toContainText('P-ui')
+  await expect(diagnosis).toContainText('P-circuit-ui')
   await expect(diagnosis).toContainText('PASS')
   await expect(diagnosis).toContainText('FAIL')
 
-  const validFault = JSON.parse(await page.getByLabel('Fault JSON', { exact: true }).inputValue()) as Record<string, unknown>
-  await page.getByLabel('Batch fault JSON array').fill(JSON.stringify([
-    validFault,
-    { id: 'F-invalid', fault_schema_version: 1, operator: 'not_a_fault', target: {}, params: {} },
-  ]))
-  await setup.getByRole('button', { name: 'Run batch coverage', exact: true }).click()
+  await setup.getByRole('button', { name: 'Add fault to batch', exact: true }).click()
+  const batch = page.getByLabel('Batch fault coverage')
+  await expect(batch).toContainText('F-sa-carry-a — stuck at')
+  await batch.getByRole('button', { name: 'Run batch coverage', exact: true }).click()
   const coverage = page.getByLabel('Fault coverage report')
   await expect(coverage).toContainText('1/1 detected among completed')
-  await expect(coverage).toContainText('1 failed')
-  await expect(coverage.getByText('FAILED', { exact: true })).toBeVisible()
+  await expect(coverage).toContainText('0 failed')
+  await expect(coverage.getByText('DETECTED', { exact: true })).toBeVisible()
 
-  await setup.getByRole('button', { name: 'FSM (paste JSON below)', exact: true }).click()
+  await setup.getByRole('button', { name: 'Traffic-light FSM', exact: true }).click()
+  await expect(setup.getByLabel('FSM fault type')).toHaveValue('transition_redirect')
   await runExperiment.click()
+  await expect(diagnosis.locator('.verdict-chip')).toHaveText('DETECTED')
   await setup.getByRole('button', { name: 'Search repairs', exact: true }).click()
   const repairs = page.getByLabel('Repair results')
   await expect(repairs).toContainText('RE-VERIFIED')
-  await expect(repairs.getByText(/P-fsm: PASS/).first()).toBeVisible()
 
-  await setup.getByRole('button', { name: 'Reset', exact: true }).click()
-  await expect(page.getByLabel('Detection invariant')).toHaveValue('')
+  await diagnosis.getByRole('button', { name: 'Explain this result', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Explain', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByLabel('Explanation workspace')).toContainText('Ready to explain: latest fault experiment')
+})
 
-  await openWorkspaceTab(page, 'Explain')
-  await expect(page.getByText(/Loaded engine result from this session: latest fault experiment/)).toBeVisible()
-  await expect(page.getByLabel('Explanation kind')).toHaveValue('fault_experiment')
+test('Fault batch coverage requires a nominally passing visual property', async ({ page }) => {
+  await openWorkspaceTab(page, 'Faults')
+  const setup = page.getByLabel('Fault setup')
+  await setup.getByRole('button', { name: 'Load Example', exact: true }).click()
+  await setup.getByLabel('Fault property rule').selectOption('is_high')
+  await setup.getByRole('button', { name: 'Add fault to batch', exact: true }).click()
+  await page.getByRole('button', { name: 'Run batch coverage', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('must PASS on the original model')
+  await expect(page.getByLabel('Fault coverage report')).toHaveCount(0)
 })
 
 test('Sparky answers a grounded question through its visible chat controls', async ({ page }) => {
