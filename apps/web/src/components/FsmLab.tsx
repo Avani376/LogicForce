@@ -167,6 +167,10 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
     clearResults()
   }, [clearResults])
 
+  const reset = useCallback((): void => {
+    clearResults()
+  }, [clearResults])
+
   const handleFsmChange = useCallback((text: string): void => {
     setFsmText(text)
     clearResults()
@@ -388,7 +392,11 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
           <li>Simulate the pedestrian-button sequence and inspect the graph.</li>
           <li>Check reachability and verify that both directions are never green together.</li>
         </ol>
-        <p className="term-note"><strong>Reachability:</strong> the states the machine can ever enter. <strong>Counterexample:</strong> the input sequence that demonstrates a failed invariant.</p>
+        <p className="term-note">
+          <strong title="Reachability is the set of states the machine can enter from its initial state.">Reachability ⓘ</strong>
+          : the states the machine can ever enter. <strong title="A counterexample is an engine-generated input sequence that demonstrates a failed invariant.">Counterexample ⓘ</strong>
+          : the input sequence that demonstrates a failed invariant.
+        </p>
       </section>
 
       <section className="panel" aria-label="FSM editor">
@@ -399,7 +407,7 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
         </p>
         <div className="verify-form guided-actions">
           <button type="button" onClick={loadExample}>Load Example</button>
-          <button type="button" onClick={loadExample}>Reset</button>
+          <button type="button" onClick={reset} title="Clear results and keep the current FSM inputs">Reset</button>
         </div>
         <label className="field-label" htmlFor="fsm-document">FSM JSON</label>
         <textarea
@@ -442,7 +450,10 @@ export function FsmLab({ onVerification }: FsmLabProps): JSX.Element {
             {verifying ? 'Checking…' : 'Check invariant'}
           </button>
         </div>
-        <p className="term-note"><strong>Invariant:</strong> an output rule that should hold for every reachable firing.</p>
+        <p className="term-note">
+          <strong title="An invariant is an output rule that should hold for every reachable firing.">Invariant ⓘ</strong>
+          : an output rule that should hold for every reachable firing.
+        </p>
         {parsed.problem !== null && <p className="banner-error" role="alert">JSON problem: {parsed.problem}</p>}
         {error !== null && <p className="banner-error" role="alert">FSM error: {error}</p>}
         <section className="workflow-status" aria-live="polite" aria-label="FSM status">

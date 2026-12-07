@@ -106,7 +106,10 @@ export function ExplainPanel({ autoEvidence }: ExplainPanelProps): JSX.Element {
           <li>Load the latest actual engine result.</li>
           <li>Ask Explain to interpret the evidence.</li>
         </ol>
-        <p className="term-note"><strong>Evidence:</strong> the recorded engine response. User-entered JSON is not promoted to engine output.</p>
+        <p className="term-note">
+          <strong title="Evidence is the recorded engine response used for this explanation.">Evidence ⓘ</strong>
+          : the recorded engine response. User-entered JSON is not promoted to engine output.
+        </p>
       </section>
 
       <div className="explain-form guided-actions">

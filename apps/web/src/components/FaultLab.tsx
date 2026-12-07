@@ -403,7 +403,11 @@ export function FaultLab({ circuitDoc, outputSignals, onExperiment, onLoadHalfAd
           <li>Run the detection experiment.</li>
           <li>Compare nominal and faulty verdicts, then inspect any repair candidates.</li>
         </ol>
-        <p className="term-note"><strong>Fault:</strong> a deliberate model change. <strong>Fault coverage:</strong> detected faults divided by completed experiments; failed experiments are excluded.</p>
+        <p className="term-note">
+          <strong title="A fault is a deliberate model change used to test whether a property can detect it.">Fault ⓘ</strong>
+          : a deliberate model change. <strong title="Fault coverage is detected faults divided by completed experiments; failed experiments are excluded.">Fault coverage ⓘ</strong>
+          : detected faults divided by completed experiments; failed experiments are excluded.
+        </p>
       </section>
 
       <section className="panel" aria-label="Fault setup">
