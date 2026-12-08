@@ -70,6 +70,18 @@ comes from a deterministic engine response—not a mockup or manually typed outp
       <img src="docs/assets/screenshots/workflow-explain.png" alt="LogicForge Explain tab showing a session-captured verification result and its engine-grounded explanation." width="100%"/>
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Visuals</strong><br/>
+      Inspect session evidence: circuit events, truth-table rows, propagation, and heatmaps.<br/>
+      <img src="docs/assets/screenshots/workflow-visuals.png" alt="LogicForge Visuals tab showing a real circuit session with event metrics, completed workflow stages, an event mix, propagation deltas, and a truth-table heatmap." width="100%"/>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Sparky</strong><br/>
+      Ask a grounded engineering question and see the curriculum-backed response.<br/>
+      <img src="docs/assets/screenshots/workflow-sparky.png" alt="LogicForge Circuit tab with the grounded Sparky chat explaining flip-flops from the curriculum and visibly labeled GROUNDED." width="100%"/>
+    </td>
+  </tr>
 </table>
 
 ## The problem
@@ -320,18 +332,14 @@ pytest --cov --cov-fail-under=90
 # Lint and type check
 ruff check .
 ruff format --check .
-mypy engines/logic/logic_engine engines/sequential/sequential_engine \
-     engines/verify/verify_engine engines/faults/fault_engine \
-     engines/repair/repair_engine engines/optimize/optimize_engine \
-     engines/cpu8086/cpu8086 engines/cosim/cosim_engine engines/numsys/numsys \
-     engines/boolean/boolean_engine engines/pic8259/pic8259 \
-     engines/curriculum/curriculum_engine apps/api/logicforge_api
+# This single-line command works in PowerShell, bash, and zsh.
+mypy engines/logic/logic_engine engines/sequential/sequential_engine engines/verify/verify_engine engines/faults/fault_engine engines/repair/repair_engine engines/optimize/optimize_engine engines/cpu8086/cpu8086 engines/cosim/cosim_engine engines/numsys/numsys engines/boolean/boolean_engine engines/pic8259/pic8259 engines/curriculum/curriculum_engine apps/api/logicforge_api
 
 # Frontend build (includes TypeScript check)
 cd apps/web && npm run build
 ```
 
-CI runs all of the above on every push, plus:
+CI runs all of the above on pushes to `main` and on every pull request, plus:
 
 - **Engine boundary validation** — 10 probes covering IDIV/DIV overflow boundaries,
   backward MOVSW, PIC rotate-EOI delivery, X-propagation
