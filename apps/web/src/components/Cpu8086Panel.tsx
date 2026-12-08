@@ -38,13 +38,6 @@ interface RunResult {
     memory?: MemoryDump[]
 }
 
-interface PicEvent {
-    at_step: number
-    op: string
-    line: number
-    masked?: boolean
-}
-
 interface PicResult {
     deliveries: { at_step: number; line: number; vector: number }[]
     final_registers: { IRR: number; ISR: number; IMR: number }
@@ -92,9 +85,11 @@ export function Cpu8086Panel(): JSX.Element {
     const [error, setError] = useState<string | null>(null)
     const [maxSteps, setMaxSteps] = useState(200)
     const [picBase, setPicBase] = useState(8)
-    const [picEvents, setPicEvents] = useState('[{ "at_step": 3, "op": "request", "line": 2 }]')
+    const [picLine, setPicLine] = useState(2)
+    const [picRequestStep, setPicRequestStep] = useState(3)
     const [picResult, setPicResult] = useState<PicResult | null>(null)
     const [picError, setPicError] = useState<string | null>(null)
+    const [picRunning, setPicRunning] = useState(false)
     const [running, setRunning] = useState(false)
     const [sourceChanged, setSourceChanged] = useState(false)
     const [breakpointsText, setBreakpointsText] = useState('')
@@ -166,6 +161,7 @@ export function Cpu8086Panel(): JSX.Element {
         setResult(null)
         setError(null)
         setPicResult(null)
+        setPicError(null)
         setSourceChanged(true)
         setRunning(false)
     }, [])
@@ -173,15 +169,23 @@ export function Cpu8086Panel(): JSX.Element {
     const runPic = useCallback(async (): Promise<void> => {
         setPicError(null)
         setPicResult(null)
+        if (!Number.isInteger(picBase) || picBase < 0 || picBase > 248 || picBase % 8 !== 0) {
+            setPicError('Base vector must be a multiple of 8 from 0 through 248.')
+            return
+        }
+        if (!Number.isInteger(picLine) || picLine < 0 || picLine > 7) {
+            setPicError('Interrupt line must be from IR0 through IR7.')
+            return
+        }
+        if (!Number.isInteger(picRequestStep) || picRequestStep < 0 || picRequestStep > 1_000_000) {
+            setPicError('Request timing must be a whole instruction boundary from 0 through 1,000,000.')
+            return
+        }
+        setPicRunning(true)
         try {
-            const events = JSON.parse(picEvents) as PicEvent[]
-            const withProgram = window.confirm(
-                'Also run the current assembly with the PIC-derived schedule? (Cancel = resolve flow only)'
-            )
-            const payload: Record<string, unknown> = {
+            const payload = {
                 base_vector: picBase,
-                events,
-                ...(withProgram ? { program: { source, max_steps: maxSteps } } : {}),
+                events: [{ at_step: picRequestStep, op: 'request', line: picLine }],
             }
             const response = await fetch('/api/8086/pic', {
                 method: 'POST',
@@ -196,8 +200,10 @@ export function Cpu8086Panel(): JSX.Element {
             setPicResult(body as PicResult)
         } catch (cause) {
             setPicError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+            setPicRunning(false)
         }
-    }, [picBase, picEvents, source, maxSteps])
+    }, [picBase, picLine, picRequestStep])
 
     const regs = result?.registers ?? {}
     const flags = result?.flags ?? {}
@@ -249,38 +255,62 @@ export function Cpu8086Panel(): JSX.Element {
                         </label>
                     </div>
                     {error && <p className="banner-error" role="alert">Execution error: {error}</p>}
-                    <h3>8259 PIC (Phase C7)</h3>
-                    <div className="cpu8086-controls">
-                        <label>
-                            base_vector: <input type="number" value={picBase} min={0} max={248} step={8}
-                                onChange={(e) => setPicBase(Number(e.target.value) || 8)} />
-                        </label>
-                        <button type="button" onClick={() => void runPic()}>Resolve PIC flow</button>
-                    </div>
-                    <textarea
-                        className="asm-editor"
-                        value={picEvents}
-                        onChange={(e) => setPicEvents(e.target.value)}
-                        rows={3}
-                        spellCheck={false}
-                        aria-label="PIC scheduled events as JSON"
-                    />
-                    {picError && <p className="banner-error">{picError}</p>}
-                    {picResult && (
-                        <div className="counterexample">
-                            <p>scope {picResult.scope} · IRR={picResult.final_registers.IRR} ISR={picResult.final_registers.ISR} IMR={picResult.final_registers.IMR}</p>
-                            <ul className="issue-list">
-                                {picResult.deliveries.length === 0
-                                    ? <li className="issue">No vectors delivered.</li>
-                                    : picResult.deliveries.map((d) => (
-                                        <li key={`${d.at_step}-${d.vector}`} className="issue">
-                                            step {d.at_step}: IR{d.line} → vector {d.vector}
-                                            {picResult.stop_reason !== undefined ? ' (ran through CPU)' : ''}
-                                        </li>
-                                    ))}
-                            </ul>
+                    <details className="advanced-details pic-advanced-panel">
+                        <summary>Advanced Interrupt Simulation</summary>
+                        <p className="muted">
+                            Model one hardware request through the 8259 PIC. This does not change the normal Run workflow or its execution result.
+                        </p>
+                        <div className="pic-interrupt-controls">
+                            <label className="field-label">
+                                Base vector (multiple of 8)
+                                <input
+                                    type="number"
+                                    value={picBase}
+                                    min={0}
+                                    max={248}
+                                    step={8}
+                                    aria-label="PIC base vector"
+                                    onChange={(e) => setPicBase(Number(e.target.value))}
+                                />
+                            </label>
+                            <label className="field-label">
+                                Interrupt line
+                                <select value={picLine} aria-label="PIC interrupt line" onChange={(e) => setPicLine(Number(e.target.value))}>
+                                    {Array.from({ length: 8 }, (_, line) => <option key={line} value={line}>IR{line}</option>)}
+                                </select>
+                            </label>
+                            <label className="field-label">
+                                Request after instruction
+                                <input
+                                    type="number"
+                                    value={picRequestStep}
+                                    min={0}
+                                    max={1_000_000}
+                                    step={1}
+                                    aria-label="PIC request timing"
+                                    onChange={(e) => setPicRequestStep(Number(e.target.value))}
+                                />
+                            </label>
                         </div>
-                    )}
+                        <button type="button" onClick={() => void runPic()} disabled={picRunning}>
+                            {picRunning ? 'Simulating interrupt…' : 'Simulate interrupt request'}
+                        </button>
+                        {picError && <p className="banner-error" role="alert">Interrupt simulation error: {picError}</p>}
+                        {picResult && (
+                            <div className="counterexample pic-simulation-result" role="status" aria-label="PIC simulation result">
+                                <p>Resolved {picResult.scope} · IRR={picResult.final_registers.IRR} ISR={picResult.final_registers.ISR} IMR={picResult.final_registers.IMR}</p>
+                                <ul className="issue-list">
+                                    {picResult.deliveries.length === 0
+                                        ? <li className="issue">No vector was delivered for this request.</li>
+                                        : picResult.deliveries.map((d) => (
+                                            <li key={`${d.at_step}-${d.vector}`} className="issue">
+                                                after instruction {d.at_step}: IR{d.line} → vector {d.vector}
+                                            </li>
+                                        ))}
+                                </ul>
+                            </div>
+                        )}
+                    </details>
                 </div>
                 <div className="cpu8086-state">
                     <section className="execution-result" aria-label="Execution result" aria-live="polite" aria-busy={running}>
