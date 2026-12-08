@@ -9,10 +9,9 @@
   ![Python](https://img.shields.io/badge/python-3.12%2B-3776ab)
   ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
   ![React](https://img.shields.io/badge/UI-React%2018%20%2B%20Vite-61dafb)
-  ![Coverage](https://img.shields.io/badge/coverage-92%25-brightgreen)
   [![License](https://img.shields.io/badge/license-MIT-blue)](#license)
 
-  [Overview](#overview) · [Features](#features) · [Architecture](#architecture) · [Getting Started](#getting-started) · [Testing](#testing) · [Documentation](#documentation) · [Contributing](#contributing)
+  [Overview](#overview) · [In Action](#in-action) · [Features](#features) · [Architecture](#architecture) · [Getting Started](#getting-started) · [Testing](#testing) · [Documentation](#documentation) · [Contributing](#contributing)
 </div>
 
 ---
@@ -28,6 +27,62 @@ SHA-256 input hash, so any claim can be replayed byte-for-byte. The platform enf
 rule above all others: **the engines are the single source of truth**. The UI renders
 engine output. The AI assistant routes questions to real engine results. Nothing in the
 stack invents a simulation result, a verification verdict, or a number.
+
+## In action
+
+These are real captures from the current full-stack workspace. Each visible result
+comes from a deterministic engine response—not a mockup or manually typed output.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Circuit Studio</strong><br/>
+      Build and simulate a half-adder with traceable propagation.<br/>
+      <img src="docs/assets/screenshots/workflow-circuit.png" alt="LogicForge Circuit Studio showing a half-adder canvas, validation, primary input and output probes, and an engine trace." width="100%"/>
+    </td>
+    <td width="50%" valign="top">
+      <strong>8086 CPU</strong><br/>
+      Run assembly and inspect registers, flags, memory, and the collapsed advanced PIC workflow.<br/>
+      <img src="docs/assets/screenshots/workflow-8086.png" alt="LogicForge 8086 workspace showing a successfully halted assembly program with final AX, register grid, memory, stack, trace, and collapsed Advanced Interrupt Simulation." width="100%"/>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Verify</strong><br/>
+      Build a half-adder property with controls and receive an exhaustive PASS verdict.<br/>
+      <img src="docs/assets/screenshots/workflow-verify.png" alt="LogicForge Verify tab showing visual property controls for a half-adder and an exhaustive PASS result." width="100%"/>
+    </td>
+    <td width="50%" valign="top">
+      <strong>FSM</strong><br/>
+      Simulate a traffic-light controller and inspect its real cycle trace and state graph.<br/>
+      <img src="docs/assets/screenshots/workflow-fsm.png" alt="LogicForge FSM tab showing an eight-cycle traffic-light simulation and its state graph." width="100%"/>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Faults</strong><br/>
+      Inject a stuck-at fault and see the engine's first detected divergence.<br/>
+      <img src="docs/assets/screenshots/workflow-faults.png" alt="LogicForge Faults tab showing a detected stuck-at fault, nominal PASS versus faulty FAIL, and the first engine-observed divergence." width="100%"/>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Explain</strong><br/>
+      Explain session-captured verification evidence without pasting JSON.<br/>
+      <img src="docs/assets/screenshots/workflow-explain.png" alt="LogicForge Explain tab showing a session-captured verification result and its engine-grounded explanation." width="100%"/>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Visuals</strong><br/>
+      Inspect session evidence: circuit events, truth-table rows, propagation, and heatmaps.<br/>
+      <img src="docs/assets/screenshots/workflow-visuals.png" alt="LogicForge Visuals tab showing a real circuit session with event metrics, completed workflow stages, an event mix, propagation deltas, and a truth-table heatmap." width="100%"/>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Sparky</strong><br/>
+      Ask a grounded engineering question and see the curriculum-backed response.<br/>
+      <img src="docs/assets/screenshots/workflow-sparky.png" alt="LogicForge Circuit tab with the grounded Sparky chat explaining flip-flops from the curriculum and visibly labeled GROUNDED." width="100%"/>
+    </td>
+  </tr>
+</table>
 
 ## The problem
 
@@ -62,11 +117,11 @@ table is exhaustive up to 12 inputs.
 
 ### Verify — proofs, not vibes
 
-Write boolean invariants (`!(north_green & east_green)`) and check them over the full
-truth table or the entire FSM firing space. Failures return a **replayable
-counterexample** — a concrete input sequence that reproduces the violation. The faulty
-traffic-light controller is an automated acceptance test: detected, diagnosed, repaired,
-re-verified.
+Choose a ready-made rule or build one visually from signals and AND, OR, NOT, and
+implication controls. LogicForge checks it over the full truth table or the entire FSM
+firing space. Failures return a **replayable counterexample** — a concrete input sequence
+that reproduces the violation. The generated technical expression remains available under
+Advanced Details for inspection and debugging.
 
 ### Faults → diagnosis → repair → optimize
 
@@ -89,20 +144,26 @@ snapshot viewer, and a stack window at SS:SP.
 
 The **8259 PIC** — IRR/ISR/IMR, the ICW/OCW programming state machine, fully-nested
 priority with rotation, the whole EOI family — resolves scheduled line events into the
-exact instruction boundaries at which each vector reaches the CPU.
+exact instruction boundaries at which each vector reaches the CPU. It stays out of the
+default assembly workflow and is available through the collapsed **Advanced Interrupt
+Simulation** controls for base vector, interrupt line, and request timing.
 
 ### FSM lab — see the machine
 
-Paste any state machine and the state graph draws itself: circular layout, self-loops,
-transition-labeled arrows, initial-state marker. Simulate an input sequence for a
-per-cycle table, or run the reachability check — states no input sequence can reach are
-dimmed. Simulated paths highlight traversed edges in green.
+Build states, signals, transitions, and input steps with visual controls; the state graph
+draws itself with circular layout, self-loops, transition-labeled arrows, and an
+initial-state marker. Simulate an input sequence for a per-cycle table, or run the
+reachability check — states no input sequence can reach are dimmed. Simulated paths
+highlight traversed edges in green. JSON import/export remains available only in Advanced
+Details for experienced users and debugging.
 
 ### Fault diagnosis dashboard
 
-Paste a batch of faults as a JSON array, run them all, and get a coverage report:
-percentage detected, per-fault DETECTED/ESCAPED verdicts, and first-divergence details.
-The repair search proposes candidates and re-verifies each against the property suite.
+Configure supported circuit or FSM faults with visual target, type, parameter, and
+property controls. Add faults to an interactive batch, run them all, and get a coverage
+report with DETECTED, ESCAPED, and FAILED experiments kept separate. The repair search
+proposes candidates and re-verifies each against the original property suite. Optional
+JSON import/export is confined to Advanced Details.
 
 ### Visuals — the session dashboard
 
@@ -140,7 +201,7 @@ database path and auth status.
 
 ```mermaid
 graph TD
-    UI["apps/web — React + Vite<br/>5 tabs · Sparky · dashboard"]
+    UI["apps/web — React + Vite<br/>7 tabs · Sparky · dashboard"]
     API["apps/api — FastAPI<br/>30+ thin endpoints"]
     subgraph engines ["engines/ — 12 pure deterministic packages"]
         direction LR
@@ -197,16 +258,19 @@ replace them.
 git clone https://github.com/Avani376/LogicForce.git
 cd LogicForce
 
-# 2. Backend
+# 2. Backend (terminal 1)
 python -m venv .venv
-# Windows (Git Bash):
-source .venv/Scripts/activate
-# Linux/macOS:
-# source .venv/bin/activate
+# Windows PowerShell:
+.\.venv\Scripts\Activate.ps1
+# Linux/macOS: source .venv/bin/activate
 pip install -e ".[dev]"
+uvicorn logicforge_api.main:app --reload --port 8000
+# → http://localhost:8000/docs
 
-# 3. Frontend (second terminal, or after activating the venv)
-cd apps/web && npm install && npm run dev
+# 3. Frontend (terminal 2)
+cd apps/web
+npm install
+npm run dev
 # → http://localhost:5173 (proxies /api to :8000)
 ```
 
@@ -268,18 +332,14 @@ pytest --cov --cov-fail-under=90
 # Lint and type check
 ruff check .
 ruff format --check .
-mypy engines/logic/logic_engine engines/sequential/sequential_engine \
-     engines/verify/verify_engine engines/faults/fault_engine \
-     engines/repair/repair_engine engines/optimize/optimize_engine \
-     engines/cpu8086/cpu8086 engines/cosim/cosim_engine engines/numsys/numsys \
-     engines/boolean/boolean_engine engines/pic8259/pic8259 \
-     engines/curriculum/curriculum_engine apps/api/logicforge_api
+# This single-line command works in PowerShell, bash, and zsh.
+mypy engines/logic/logic_engine engines/sequential/sequential_engine engines/verify/verify_engine engines/faults/fault_engine engines/repair/repair_engine engines/optimize/optimize_engine engines/cpu8086/cpu8086 engines/cosim/cosim_engine engines/numsys/numsys engines/boolean/boolean_engine engines/pic8259/pic8259 engines/curriculum/curriculum_engine apps/api/logicforge_api
 
 # Frontend build (includes TypeScript check)
 cd apps/web && npm run build
 ```
 
-CI runs all of the above on every push, plus:
+CI runs all of the above on pushes to `main` and on every pull request, plus:
 
 - **Engine boundary validation** — 10 probes covering IDIV/DIV overflow boundaries,
   backward MOVSW, PIC rotate-EOI delivery, X-propagation
@@ -367,10 +427,11 @@ CI runs all of the above on every push, plus:
 
 ## Current status
 
-**Implemented and tested** — all 12 engines, 30+ API endpoints, 7-tab workspace,
-984 tests (92% coverage), full 8086 instruction subset, 8259 PIC, SQLite persistence,
-grounded AI assistant with optional generative mode, Playwright browser E2E, Docker
-deployment, CI with 5 jobs.
+**Implemented and tested** — all 12 engines, 30+ API endpoints, a 7-tab workspace,
+the full educational 8086 instruction subset, 8259 PIC support, SQLite persistence,
+grounded AI assistance with optional generative mode, Playwright browser E2E, Docker
+deployment, and CI. See the live CI badge above and [Testing](#testing) for the current
+validation commands rather than relying on a stale hard-coded count.
 
 **Known limitations** (see [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)):
 
