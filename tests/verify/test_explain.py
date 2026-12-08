@@ -242,8 +242,13 @@ def test_parse_request_validates() -> None:
 
 def test_disclaimer_always_present() -> None:
     for kind in (
-        "cpu_trace", "verification", "fault_experiment", "cosim",
-        "circuit_simulation", "fsm_simulation", "circuit_truth_table",
+        "cpu_trace",
+        "verification",
+        "fault_experiment",
+        "cosim",
+        "circuit_simulation",
+        "fsm_simulation",
+        "circuit_truth_table",
     ):
         evidence = {"trace": [], "rows": [], "verdict": "PASS", "detected": False}
         explanation = explain(kind, evidence)
